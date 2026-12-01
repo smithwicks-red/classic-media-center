@@ -444,6 +444,30 @@ void mc_skin_button(McCanvas *cv, const McRect *r, int look, int state)
     gel(cv, r, ((long)(r->b - r->t) * SUB) / 2, look, state);
 }
 
+/* (0.7) Aqua pop-up: a rounded white gel; its right 17 px are the same
+   shape painted as the aqua gel (clipped), with a white up/down chevron */
+void mc_skin_popup(McCanvas *cv, const McRect *r, int state)
+{
+    McRect cap, save = cv->clip, o;
+    long   rad = 5L * SUB, cx, cy;
+    int    v;
+    gel(cv, r, rad, MC_BTN_PLAIN, state);
+    mc_rect_set(&cap, r->r - 17, r->t, r->r, r->b + 3);
+    if (mc_rect_sect(&cap, &save, &o))
+    {
+        cv->clip = o;
+        gel(cv, r, rad, state == MC_ST_DISABLED ? MC_BTN_PLAIN : MC_BTN_PRIMARY, state);
+        cv->clip = save;
+    }
+    cx = ((long)r->r - 9) * SUB;
+    cy = ((long)r->t + r->b) * SUB / 2;
+    v = state == MC_ST_DISABLED ? 150 : 255;
+    seg(cv, cx - 40, cy - 20, cx, cy - 56, 9, v, v, v, 256);
+    seg(cv, cx + 40, cy - 20, cx, cy - 56, 9, v, v, v, 256);
+    seg(cv, cx - 40, cy + 20, cx, cy + 56, 9, v, v, v, 256);
+    seg(cv, cx + 40, cy + 20, cx, cy + 56, 9, v, v, v, 256);
+}
+
 void mc_skin_round_button(McCanvas *cv, const McRect *r, int glyph, int state)
 {
     McRect b;

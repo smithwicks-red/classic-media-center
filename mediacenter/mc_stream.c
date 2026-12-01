@@ -9,6 +9,7 @@
 
 #include "mc_proxy.h"
 #include "mc_proxy_ot.h"
+#include "mc_provider.h"                    /* (0.7a) */
 #include "mc_stream.h"
 
 static McsEnv        gE;
@@ -203,11 +204,11 @@ unsigned long mcs_avg_kbs(const unsigned char *moov, long len,
 /* the play hand-off                                                   */
 /* ------------------------------------------------------------------ */
 
+/* (0.7a) the hosts every registered provider allows (archive.org:
+   archive.org and *.archive.org, as before) */
 static int Allowed(const char *host)
 {
-    unsigned long n = (unsigned long)strlen(host);
-    if (strcmp(host, "archive.org") == 0) return 1;
-    if (n > 12 && strcmp(host + n - 12, ".archive.org") == 0) return 1;
+    if (mcp_host_allowed(host)) return 1;
     return mcpo_test_localhost && strcmp(host, "localhost") == 0;
 }
 
@@ -322,6 +323,7 @@ int mcs_proxy_url(void *ref, const char *httpsUrl, unsigned long size,
 
     if (mcpo_open(ProxyLine, NULL, &port) != 0) return -1;
     mcpo_set_insecure(gInsecure);
+    mcpo_set_user_agent(mcf_media_ua);          /* (M70-F3) googlevideo: ANDROID UA */
     if (mcp_url_split(httpsUrl, &tls, host, sizeof host, &uport, path,
                       sizeof path) != 0)
     {

@@ -24,9 +24,9 @@ OTClientContextPtr g_ostls_ot_context = NULL;
 
 #define HC_CRLF "\015\012"
 #define HC_HDR_CAP   8192UL
-#define HC_REQ_CAP   2048UL
+#define HC_REQ_CAP   8192UL
 #define HC_IO_CAP    4096UL
-#define HC_URL_CAP   1024UL
+#define HC_URL_CAP   2048UL
 #define HC_DEFAULT_UA "HTTPSGet/0.1 (Macintosh; PPC Mac OS 9; macTLS)"
 #define HC_DEFAULT_TIMEOUT (30UL * 60UL)
 
@@ -590,6 +590,8 @@ typedef struct HC_Ctx {
     char     path[HC_URL_CAP];
     char     location[HC_URL_CAP];
     char     req[HC_REQ_CAP];
+    unsigned long req_len;
+    int      drop_post;          /* redirect followed: GET from now on */
     char     hdr[HC_HDR_CAP + 1];
     char     io[HC_IO_CAP];
     unsigned long hdr_len;
@@ -784,13 +786,14 @@ static int hc_build_request(HC_Ctx *x, const HC_Request *req, int https,
     char num[12];
     char *r;
     unsigned long cap;
-    int bad;
+    int bad, post;
 
     r = x->req;
     cap = HC_REQ_CAP;
     r[0] = 0;
     bad = 0;
-    bad |= hc_cat(r, cap, "GET ");
+    post = (req->post_data != NULL && !x->drop_post);
+    bad |= hc_cat(r, cap, post ? "POST " : "GET ");
     bad |= hc_cat(r, cap, x->path);
     bad |= hc_cat(r, cap, " HTTP/1.1" HC_CRLF "Host: ");
     bad |= hc_cat(r, cap, x->host);
@@ -814,14 +817,31 @@ static int hc_build_request(HC_Ctx *x, const HC_Request *req, int https,
         }
         bad |= hc_cat(r, cap, HC_CRLF);
     }
+    /* (M70-F3) a POST turned into GET by a redirect drops the POST-only
+       headers (Content-Type, X-YouTube-*) */
+    if (req->extra_headers != NULL && !(x->drop_post && req->post_data != NULL))
+        bad |= hc_cat(r, cap, req->extra_headers);
+    if (post) {
+        hc_utoa(req->post_len, num);
+        bad |= hc_cat(r, cap, "Content-Length: ");
+        bad |= hc_cat(r, cap, num);
+        bad |= hc_cat(r, cap, HC_CRLF);
+    }
     bad |= hc_cat(r, cap, "Connection: close" HC_CRLF HC_CRLF);
-    return bad ? HC_ERR_URL : HC_OK;
+    if (bad) return HC_ERR_URL;
+    x->req_len = (unsigned long)strlen(r);
+    if (post) {
+        if (x->req_len + req->post_len > HC_REQ_CAP) return HC_ERR_URL;
+        memcpy(r + x->req_len, req->post_data, (size_t)req->post_len);
+        x->req_len += req->post_len;
+    }
+    return HC_OK;
 }
 
 /* Process the complete header block in x->hdr[0..end). Returns HC_OK
    and sets *redirect when a Location should be followed. */
 static int hc_process_headers(HC_Ctx *x, HC_Result *res, unsigned long end,
-                              int *redirect)
+                              int *redirect, int req_deliver_err)
 {
     char save, val[64];
     const char *s;
@@ -878,6 +898,7 @@ static int hc_process_headers(HC_Ctx *x, HC_Result *res, unsigned long end,
         && hc_header(s, "Location", x->location, sizeof x->location))
         *redirect = 1;
     x->deliver = (res->http_status >= 200 && res->http_status < 300);
+    if (req_deliver_err && res->http_status >= 400) x->deliver = 1;
     x->hdr[end] = save;
     return HC_OK;
 }
@@ -947,11 +968,11 @@ static int hc_hop(HC_Ctx *x, const HC_Request *req, HC_Result *res,
         if (st == HC_T_OPEN && !sent_all) {
             done = 0;
             e = x->conn.ops->write(&x->conn, x->req + sent,
-                                   (unsigned long)strlen(x->req) - sent,
+                                   x->req_len - sent,
                                    &done);
             if (e != HC_OK) break;
             if (done) { sent += done; progress = 1; }
-            if (sent >= (unsigned long)strlen(x->req)) sent_all = 1;
+            if (sent >= x->req_len) sent_all = 1;
         }
         if (st == HC_T_OPEN || st == HC_T_EOF) {
             /* drain everything the transport has */
@@ -974,7 +995,7 @@ static int hc_hop(HC_Ctx *x, const HC_Request *req, HC_Result *res,
                         if (x->hdr_len >= HC_HDR_CAP) { e = HC_ERR_PROTOCOL; break; }
                         continue;
                     }
-                    e = hc_process_headers(x, res, end, redirect);
+                    e = hc_process_headers(x, res, end, redirect, req->deliver_errors);
                     if (e != HC_OK) break;
                     if (res->http_status >= 100 && res->http_status < 200) {
                         /* interim response: drop it, keep reading */
@@ -1051,6 +1072,9 @@ int HC_Get(const HC_Request *req, HC_Result *res)
         if (maxr < 0) { e = HC_ERR_HTTP_STATUS; break; }
         if (res->redirects >= maxr) { e = HC_ERR_REDIRECTS; break; }
         res->redirects++;
+        /* (M70-F3) 307/308 keep method + body; 301/302/303 -> GET, no body */
+        if (res->http_status != 307 && res->http_status != 308)
+            x->drop_post = 1;
         hc_copy(x->url, x->next_url, HC_URL_CAP);
         res->body_bytes = 0;
     }

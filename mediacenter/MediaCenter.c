@@ -1,5 +1,16 @@
 /*
-    MediaCenter.c -- "Classic Media Center" 0.6.1
+    MediaCenter.c -- "Classic Media Center" 0.8 (G4 and G3 targets)
+    0.8: ONE source, two CodeWarrior targets (mc_variant.h: MC_VARIANT_G3
+    0|1). Only the variant plumbing differs for the G4 build: name,
+    version, the CPU hint. G3 build: smooth-first renditions, "Thousands
+    of colours while playing" on by default (mc_depth.c / mc_depth_mac.c),
+    Options menu (BUILD_NOTES_08.md). Everything below is 0.7b.
+
+    0.7b (previous header):
+    0.7b (M70-F4): googlevideo 302 node-to-node redirects followed by the
+    proxy (media suffix rule), YouTube refusals retried (15 s, 30 s), the
+    channel in the hook's hit lines. Earlier: 0.7a/0.7c providers (archive.org,
+    PeerTube, YouTube).
     0.6.1 (M61): a second play of a film rewrites our own "x (MC).mov"
     (or saves "x 2 (MC).mov" with the tail kept) and the STREAMING record,
     the close-window event and the log use the name really saved; the LCD
@@ -145,13 +156,15 @@
     CodeWarrior Pro 8.3, Universal Interfaces 3.4.1, C89, no prefix file.
 */
 
+#include "mc_variant.h"          /* (0.8) MC_VARIANT_G3, MC_VERSION */
 #define H264STREAM_LIBRARY 1
-#define kUserAgent   "ClassicMediaCenter/0.6.1 (Macintosh; PPC Mac OS 9; QuickTime 6)"
+#define kUserAgent   "ClassicMediaCenter/" MC_VERSION " (Macintosh; PPC Mac OS 9; QuickTime 6)"
 #define kLogFileName "Media Center Log"
 #include "H264Stream.c"
 #include <Lists.h>
 #include <Components.h>   /* (0.4) FindNextComponent, GetComponentVersion */
 #include "mc_fetch.h"
+#include "mc_provider.h"     /* (0.7a) source providers */
 #include "ostls_entropy.h"
 #include <Gestalt.h>          /* (0.5s) G3 or not                       */
 #include <AppleEvents.h>      /* (0.5s) close the movie in QuickTime    */
@@ -166,6 +179,10 @@
 #include <CodeFragments.h>    /* (0.6) font smoothing query, by name    */
 #include "mc_ui.h"            /* (0.6) portable controller (host-tested) */
 #include "mc_demo.h"          /* (0.6) demo scenes, dump header          */
+#include <Processes.h>         /* (0.8) who is in front (QuickTime Player) */
+#include "mc_opts.h"          /* (0.8) options, prefs lines, variant notes */
+#include "mc_depth.h"         /* (0.8) depth state machine (host-tested) */
+#include "mc_depth_mac.h"     /* (0.8) HasDepth / SetDepth (Mac only)    */
 
 /* ---------------- dialog items ---------------- */
 #define kItemSearch   1      /* default button */
@@ -208,6 +225,9 @@ static McfEnv     gEnv;
 
 /* (0.6) the skinned window */
 static int        gSkin = 0;          /* 1 = skin, 0 = the 0.5u dialog   */
+/* (0.7) the sources offered (registry order, no MCP_F_TEST providers) */
+static const McProvider *gSrcProv[MCU_SRC_MAX];
+static int        gNSrc = 0;
 static WindowPtr  gWin = NULL;
 static GDHandle   gWinDev = NULL;
 static GWorldPtr  gGW = NULL;
@@ -215,16 +235,32 @@ static TEHandle   gTE = NULL;
 static McCtl      gCtl;
 static int        gHeadNext = 0;      /* next UIStatus = LCD headline    */
 static int        gSuspended = 0;
+/* (0.8) variant, options, screen depth */
+static McOpts     gOpts;              /* depth16 / smooth / skip / hint_shown */
+static McDepth    gDepth;
+static GDHandle   gDepthDev = NULL;   /* the device we switched          */
+static int        gCpuG3 = 0;         /* Gestalt 'cput': a G3            */
+static int        gHasAltivec = 0;    /* Gestalt 'ppcf' bit 4            */
+static int        gPlayKind = 0;      /* 0 none, 1 streaming, 2 a downloaded file */
+static int        gSeenStream = 0;    /* mcs_streaming() was 1 since the play */
 static Rect       gCopy;              /* GWorld area still to CopyBits   */
 static short      gCaretWas = -1;
 
 static void SkinFlush(void);
+static void DepthBackgroundPoll(void);           /* (fix 1+2) */
+static void DepthSuspendResume(int on);          /* (fix 8) */
+static void PortWin(void);                       /* (0.8) used by the depth glue */
 static void SkinFlash(int w);
 static void SkinFieldText(char *s, long max);
 static int  SkinItemWidget(short item);
 static pascal OSErr AEDump(const AppleEvent *e, AppleEvent *r, long refcon);
 
 #define kQueryFileName "Media Center Query"
+#define kYouTubeFileName "Media Center YouTube"   /* (0.7c) */
+#define kCollectionsFileName "Media Center Collections"   /* (0.7d) */
+static unsigned long YtClock(void);                 /* (0.7c) */
+static void ReadYouTubeFile(void);                  /* (0.7c) */
+static void ReadCollectionsFile(void);              /* (0.7d) */
 
 /* ==================================================================
    the status line (H264 Stream's Say() calls this for every message)
@@ -508,6 +544,7 @@ static int CbIdle(void *r, int busy)
     EventRecord ev;
     OSTLS_CollectEntropy();
     (void)mcs_poll();          /* (0.5s) QuickTime is never starved */
+    DepthBackgroundPoll();     /* (fix 1+2) busy passes in the background too */
     if (WaitNextEvent(everyEvent, &ev, busy ? 0 : 1, NULL))
     {
         if (gSkin) SkinBusyEvent(&ev);      /* (0.6) */
@@ -519,6 +556,10 @@ static int CbIdle(void *r, int busy)
             break;
         case updateEvt:
             DoUpdate((WindowPtr)ev.message);
+            break;
+        case osEvt:                         /* (fix 8) never lose suspend/resume while busy */
+            if (((ev.message >> 24) & 0xFF) == suspendResumeMessage)
+                DepthSuspendResume((ev.message & resumeFlag) != 0);
             break;
         case keyDown:
         case autoKey:
@@ -582,6 +623,214 @@ static int CbOpenRef(void *r, const char *name, const unsigned char *d,
     return SaveAndOpenMovie(name, d, n);
 }
 
+/* ==================================================================
+   (0.8) Thousands of colours while playing
+   ==================================================================
+   The policy is the pure state machine in mc_depth.c (host-tested, every
+   transition); this is its thin Toolbox layer (mc_depth_mac.c).
+   "Playing" = the film was handed to QuickTime Player (see mc_depth.h):
+     play   proxy_opened (streaming) / CbOpenLocal (downloaded file)
+     close  mcs_streaming() went 1 -> 0 after a play (Stop, QuickTime
+            closed the movie, the server ended); a downloaded film
+            cannot be watched: it ends at the next RESUME (we are back)
+     stop   Stop button / Cmd-period / Stop to QuickTime
+     quit   the app leaves (also unattended hook runs: those never
+            change the screen at all)
+     suspend/resume  osEvt; a suspend because QuickTime Player came to
+            the front KEEPS the depth (to_player), any other restores it.
+   The device = the one under Media Center's window, else the main one.
+   NEEDS GUEST: HasDepth/SetDepth on the Pismo, the redraw after it, and
+   that GetFrontProcess already names QuickTime Player in the suspend. */
+static void DepthLog(const char *s)
+{
+    if (gLog) { fputs(s, gLog); fflush(gLog); }
+}
+
+static GDHandle DepthDeviceNow(void)
+{
+    Rect     r;
+    Point    tl, br;
+    CGrafPtr sp;
+    GDHandle sd, gd;
+    if (!((gSkin && gWin != NULL) || gDlg != NULL)) return mdm_main();
+    GetGWorld(&sp, &sd);                       /* (fix 7) never leave the port changed */
+    if (gSkin && gWin != NULL) PortWin();
+    else SetPort(gDlg);
+    tl.h = 0; tl.v = 0;
+    br.h = gSkin ? MC_WIN_W : kDlgW;
+    br.v = gSkin ? MC_WIN_H : kDlgH;
+    LocalToGlobal(&tl);
+    LocalToGlobal(&br);
+    SetGWorld(sp, sd);
+    SetRect(&r, tl.h, tl.v, br.h, br.v);
+    gd = mdm_device_under(&r);
+    return gd;
+}
+
+static void DepthRedraw(void)
+{
+    Rect     r;
+    CGrafPtr sp;
+    GDHandle sd;
+    if (gSkin && gWin != NULL)
+    {
+        GetGWorld(&sp, &sd);
+        PortWin();
+        SetRect(&r, 0, 0, MC_WIN_W, MC_WIN_H);
+        InvalRect(&r);
+        SetGWorld(sp, sd);
+    }
+}
+
+#define DEPTH_EV_FRONT 99                    /* log tag of a background poll */
+
+/* apply one action of the state machine to the device, log it, update the LCD */
+static void DepthDo(McDepthAct a, int ev, short cur)
+{
+    char line[160];
+    if (a.act != MCD_A_NONE)
+    {
+        short err = mdm_set(gDepthDev, (short)a.depth);
+        sprintf(line, "Depth: %s %d bits -> %s (event %d, device depth was %d, screen now %d bits).\n",
+                a.act == MCD_A_SET ? "set" : "restore", a.depth,
+                err == 0 ? "ok" : "FAILED", ev, (int)cur, (int)mdm_depth(gDepthDev));
+        DepthLog(line);
+        if (err != 0 && a.act == MCD_A_SET)
+        {
+            gDepth.switched = 0;               /* we hold nothing */
+            gDepth.sets--;
+        }
+        else if (err != 0)                     /* (fix 10) log only: say where the screen is left */
+        {
+            sprintf(line, "Depth: restore failed, the screen is LEFT at %d bits "
+                    "(use the Depth Switch tool or Monitors to put it back).\n",
+                    (int)mdm_depth(gDepthDev));
+            DepthLog(line);
+        }
+        else DepthRedraw();
+    }
+    if (gSkin) mcu_set_hint(&gCtl, mcd_active(&gDepth) ? MCD_HINT_TEXT : "");
+    if (a.act != MCD_A_NONE && mcd_active(&gDepth)) Say("%s.\n", MCD_HINT_TEXT);
+}
+
+static void DepthEvent(int ev, int toPlayer)
+{
+    McDepthAct a;
+    short      cur = 0;
+    int        has16 = 0;
+
+    if (gHook) return;                         /* unattended runs never touch the screen */
+    if (ev == MCD_EV_PLAY || ev == MCD_EV_RESUME || ev == MCD_EV_ENABLE)
+    {
+        if (!gDepth.switched) gDepthDev = DepthDeviceNow();
+        cur = mdm_depth(gDepthDev);
+        has16 = (cur > MCD_DEPTH_TARGET) ? mdm_has(gDepthDev, MCD_DEPTH_TARGET) : 0;
+    }
+    else if (gDepth.switched) cur = mdm_depth(gDepthDev);   /* (fix 6) restore only if still 16 */
+    a = mcd_event(&gDepth, ev, cur, has16, toPlayer);
+    DepthDo(a, ev, cur);
+}
+
+/* McfEnv.proxy_opened: the reference movie is open in QuickTime Player */
+static void CbProxyOpened(void *r, const char *name)
+{
+    mcs_proxy_opened(r, name);
+    gPlayKind = 1;
+    gSeenStream = mcs_streaming();
+    DepthEvent(MCD_EV_PLAY, 0);
+}
+
+/* every event-loop pass (StreamPass): the end of a streamed film */
+static void DepthPoll(void)
+{
+    if (gPlayKind != 1) return;
+    if (mcs_streaming()) { gSeenStream = 1; return; }
+    if (gSeenStream)
+    {
+        gPlayKind = 0;
+        gSeenStream = 0;
+        DepthEvent(MCD_EV_CLOSE, 0);
+    }
+}
+
+/* (fix 1+2) one look at the process list: who is in front, is QuickTime
+   Player ('TVOD') running at all */
+static void ProbeProcesses(int *frontPlayer, int *frontSelf, int *playerRunning)
+{
+    ProcessSerialNumber front, me, psn;
+    ProcessInfoRec      info;
+    Str255              nm;
+    FSSpec              fs;
+    Boolean             same;
+    *frontPlayer = 0; *frontSelf = 0; *playerRunning = 0;
+    if (GetFrontProcess(&front) == noErr)
+    {
+        same = false;
+        if (GetCurrentProcess(&me) == noErr && SameProcess(&front, &me, &same) == noErr && same)
+            *frontSelf = 1;
+    }
+    psn.highLongOfPSN = 0;
+    psn.lowLongOfPSN = kNoProcess;
+    while (GetNextProcess(&psn) == noErr)
+    {
+        memset(&info, 0, sizeof info);
+        info.processInfoLength = sizeof info;
+        info.processName = nm;
+        info.processAppSpec = &fs;
+        if (GetProcessInformation(&psn, &info) != noErr) continue;
+        if (info.processSignature == 'TVOD')
+        {
+            *playerRunning = 1;
+            same = false;
+            if (SameProcess(&psn, &front, &same) == noErr && same) *frontPlayer = 1;
+        }
+    }
+}
+
+/* (fix 1+2) called on every background null/idle pass (StreamPass, CbIdle):
+   while a film plays and we are suspended, ask the process list (at most
+   every 20 ticks) and let the state machine decide. The suspend event itself
+   decides nothing. Needs the SIZE flag canBackground (BUILD_NOTES_08.md). */
+static void DepthBackgroundPoll(void)
+{
+    static unsigned long last = 0;
+    unsigned long now = (unsigned long)TickCount();
+    int  fp, fs, pr;
+    short cur = 0;
+    int  has16 = 0;
+    McDepthAct a;
+    if (gHook || !gDepth.playing || !gDepth.suspended) return;
+    if (now - last < 20UL && last != 0) return;
+    last = now;
+    ProbeProcesses(&fp, &fs, &pr);
+    if (gDepth.switched) cur = mdm_depth(gDepthDev);
+    else
+    {
+        if (gDepthDev == NULL) gDepthDev = DepthDeviceNow();
+        cur = mdm_depth(gDepthDev);
+        has16 = (cur > MCD_DEPTH_TARGET) ? mdm_has(gDepthDev, MCD_DEPTH_TARGET) : 0;
+    }
+    a = mcd_front(&gDepth, cur, has16, fp, fs, pr);
+    if (!gDepth.playing) { gPlayKind = 0; gSeenStream = 0; }   /* the film is over */
+    DepthDo(a, DEPTH_EV_FRONT, cur);
+}
+
+/* the Process Manager's suspend/resume (both windows). SUSPEND is only a
+   hint: GetFrontProcess is not settled yet; DepthBackgroundPoll decides. */
+static void DepthSuspendResume(int on)
+{
+    if (on)
+    {
+        if (gPlayKind == 2)                    /* a downloaded film: we are back, it is over */
+        {
+            gPlayKind = 0;
+            DepthEvent(MCD_EV_CLOSE, 0);
+        }
+        DepthEvent(MCD_EV_RESUME, 0);
+    }
+    else DepthEvent(MCD_EV_SUSPEND, 0);
+}
+
 static int CbOpenLocal(void *r, const FSSpec *spec)
 {
 #pragma unused(r)
@@ -594,6 +843,8 @@ static int CbOpenLocal(void *r, const FSSpec *spec)
     }
     Say("Asked the Finder to open the downloaded film in QuickTime "
         "Player.\n");
+    gPlayKind = 2;                                 /* (0.8) cannot be watched: ends at the next resume */
+    DepthEvent(MCD_EV_PLAY, 0);
     return 0;
 }
 
@@ -690,6 +941,15 @@ static int IsG3(long *cpu)
     return *cpu == 0x0108L || *cpu == 0x0120L;
 }
 
+/* (0.8) gestaltPowerPCProcessorFeatures ('ppcf'), bit 4 =
+   gestaltPowerPCHasVectorInstructions: a G4 (AltiVec). No 'ppcf' = no. */
+static int HasAltiVec(void)
+{
+    long v = 0;
+    if (Gestalt('ppcf', &v) != noErr) return 0;
+    return mcv_altivec_from_ppcf((unsigned long)v);
+}
+
 /* (0.6.1) the clock, for the G3 decode budget (mc_core.h G3 POLICY):
    gestaltProcClkSpeed ('pclk', Hz) is in every PowerPC Mac OS since
    7.x and fits a long up to 2.1 GHz (every G3/G4 that runs OS 9);
@@ -718,9 +978,19 @@ static void SetupStreaming(void)
     m.qt_close = CbQtClose;
     m.idle = CbIdle;                 /* (0.5t) pre-buffer steps */
     m.cpu_g3 = IsG3(&cpu);
+    gCpuG3 = m.cpu_g3;                              /* (0.8) */
+    gHasAltivec = HasAltiVec();                     /* (0.8) */
     mhz = CpuMHz();
     mc_set_cpu(m.cpu_g3, mhz);                     /* (0.6.1) G3 policy */
+    (void)mcp_register(&mc_prov_peertube);         /* (0.7b) "source peertube" (hook word) */
+    (void)mcp_register(&mc_prov_youtube);          /* (0.7c) "source youtube" (hook word) */
+    mc_yt_clock = YtClock;
+    ReadYouTubeFile();                             /* (0.7c) client strings */
+    (void)mcp_register(&mc_prov_collections);      /* (0.7d) "source collections" + "collection ID" */
+    (void)mcp_register(&mc_prov_nasa);             /* (0.7d) "source nasa" */
+    ReadCollectionsFile();                         /* (0.7d) the pick list */
     mcs_init(&m);
+    Say("Build %s, target file %s, AltiVec %s.\n", MC_VERSION_FULL, MC_TARGET_NAME, gHasAltivec ? "yes" : "no");
     Say("CPU type 0x%04lX, %ld MHz (%s).\n", (unsigned long)cpu, mhz,
         m.cpu_g3 ? "G3: decode budget per file, lighter file auto-picked, "
                    "slow network -> download first"
@@ -739,6 +1009,12 @@ static void DoStopStreaming(void)
 {
     gStopStream = 0;
     if (mcs_streaming()) mcs_stop();
+    if (gPlayKind != 0)                            /* (0.8) */
+    {
+        gPlayKind = 0;
+        gSeenStream = 0;
+        DepthEvent(MCD_EV_STOP, 0);
+    }
 }
 
 static int DoQuit(void)
@@ -764,7 +1040,7 @@ static void SetupEnv(void)
     gEnv.open_local = CbOpenLocal;
     gEnv.movie_name = MovieNameFromURL;
     gEnv.proxy_url = mcs_proxy_url;          /* (0.5s) */
-    gEnv.proxy_opened = mcs_proxy_opened;
+    gEnv.proxy_opened = CbProxyOpened;               /* (0.8) mcs_proxy_opened + depth */
     gEnv.progress = CbProgress;              /* (0.6) */
     gEnv.user_agent = kUserAgent;
     gEnv.confirm_how = "Click Play again to download it.";
@@ -934,7 +1210,8 @@ static void FillFiles(void)
 
 static void DoSearch(int nextPage)
 {
-    char  url[MC_URLMAX];
+    static McReq req;                 /* (0.7a) the provider's request */
+    const McProvider *prov = mcp_current();
     char  msg[160];
     int   i, n, r;
 
@@ -946,7 +1223,7 @@ static void DoSearch(int nextPage)
     }
     else gPage++;
 
-    r = mc_search_url(gTerms, gPage, url, sizeof(url));
+    r = prov->search_req(prov, gTerms, MC_SCOPE_TITLE, gPage, &req);
     if (r != 0)
     {
         SysBeep(10);
@@ -976,12 +1253,24 @@ static void DoSearch(int nextPage)
         return;
     }
     for (i = 0; i < n; i++)
-        Say("  %s | %s\n", gSearch.hits[i].identifier, gSearch.hits[i].title);
+    {
+        char hl[400];                         /* (M70-F4) channel + length */
+        mcf_hit_line(hl, (long)sizeof hl, i + 1, &gSearch.hits[i]);
+        Say("%s\n", hl);
+    }
     FillResults(-1);
-    sprintf(msg, "%ld items found; showing %d-%d. Pick one and click Play "
-            "to see its videos.",
-            gSearch.numFound, (gPage - 1) * MC_MAXHITS + 1,
-            (gPage - 1) * MC_MAXHITS + n);
+    /* (M70-F3) the page's real size: hits actually shown so far, not a
+       fixed 25 per page; no count when the provider did not give one */
+    {
+        static long sSeen, sLast;            /* hits before this page / on it */
+        char cnt[40];
+        sSeen = nextPage ? sSeen + sLast : 0;
+        sLast = n;
+        cnt[0] = 0;
+        if (gSearch.numFound >= 0) sprintf(cnt, "%ld items found; ", gSearch.numFound);
+        sprintf(msg, "%sshowing %ld-%ld. Pick one and click Play "
+                "to see its videos.", cnt, sSeen + 1, sSeen + (long)n);
+    }
     Tell(msg);
 }
 
@@ -1201,7 +1490,17 @@ static const char *const kHeadChain[4] =
 static void PortGW(void)  { SetGWorld(gGW, NULL); }
 static void PortWin(void) { if (gWin != NULL) SetGWorld((CGrafPtr)gWin, gWinDev); }
 
-static void FieldRect(Rect *r) { SetRect(r, kFieldL, kFieldT, kFieldR, kFieldB); }
+/* (0.7) TextEdit's view inside the white field: kFieldL.. (0.6), or
+   beside the source pop-up (mc_ui_wrect) when there are sources */
+static void FieldRect(Rect *r)
+{
+    static McUi u;
+    McRect k;
+    if (gNSrc <= 0) { SetRect(r, kFieldL, kFieldT, kFieldR, kFieldB); return; }
+    u.src_label[0] = 'x';
+    mc_ui_wrect(&u, W_FIELD, &k);
+    SetRect(r, (short)(k.l + 8), (short)(k.t + 3), (short)(k.r - 8), (short)(k.b - 3));
+}
 
 static void AddCopy(short l, short t, short r, short b)
 {
@@ -1629,11 +1928,15 @@ static void SkinAbout(void)
     int         moved = 0, done = 0, ch;
     if (ditl == NULL) return;
     AddItem(ditl, 128, 300, 148, 370, ctrlItem + btnCtrl, "OK");
-    AddItem(ditl,  14,  20,  32, 370, statText, "Classic Media Center 0.6.1");
+    AddItem(ditl,  14,  20,  32, 370, statText, "Classic Media Center " MC_VERSION_FULL);
     AddItem(ditl,  36,  20,  52, 370, statText, "by smithwicks-red");
     AddItem(ditl,  56,  20,  72, 370, statText, "http://smithwicks.freeshell.org");
     AddItem(ditl,  84,  20, 118, 370, statText,
             "MC Garamond is based on EB Garamond (SIL Open Font License)");
+    if (mcv_note(MC_VARIANT_G3, gCpuG3, gHasAltivec) == MCV_NOTE_G3_ON_G4)   /* (0.8) */
+        AddItem(ditl, 126, 20, 148, 290, statText, "G3 build on a G4");
+    else if (mcv_note(MC_VARIANT_G3, gCpuG3, gHasAltivec) == MCV_NOTE_G4_ON_G3)
+        AddItem(ditl, 126, 20, 148, 290, statText, "G4 build on a G3: the G3 build plays better.");
     left = (short)((scr.right - scr.left - 390) / 2);
     top = (short)((scr.bottom - scr.top - 160) / 3);
     SetRect(&b, left, top, left + 390, top + 160);
@@ -1669,6 +1972,375 @@ static void SkinAbout(void)
     }
     DisposeDialog(d);
     PortWin();
+}
+
+/* ==================================================================
+   (0.7) sources: the Source menu (skin and 256-colour dialog), the
+   skin's two pop-ups (PopUpMenuSelect), "Media Center Prefs" beside
+   the app (source= / sub= lines, mcp_prefs_text / mcp_prefs_apply)
+   ================================================================== */
+#define kMenuSource 131
+#define kMenuPopup  200
+#define kPrefsFileName "Media Center Prefs"
+static MenuHandle gMenuSource = NULL;
+
+static void SrcCollect(void)
+{
+    int i;
+    gNSrc = 0;
+    for (i = 0; i < mcp_count() && gNSrc < MCU_SRC_MAX; i++)
+    {
+        const McProvider *p = mcp_at(i);
+        if (p == NULL || (p->flags & MCP_F_TEST) != 0) continue;
+        gSrcProv[gNSrc++] = p;
+    }
+}
+
+static int SrcIndex(void)
+{
+    int i;
+    for (i = 0; i < gNSrc; i++) if (gSrcProv[i] == mcp_current()) return i;
+    return -1;
+}
+
+/* an item whose text is literal (names may hold / ; ( ! < ^) */
+static void AppendLiteral(MenuHandle m, const char *text, char key)
+{
+    Str255 p;
+    char   t[8];
+    if (key != 0) sprintf(t, "x/%c", key); else strcpy(t, "x");
+    CToPStr(t, p);
+    AppendMenu(m, p);
+    CToPStr(text, p);
+    SetMenuItemText(m, CountMenuItems(m), p);
+}
+
+static void LogOnly(const char *s)
+{
+    if (gLog) { fputs(s, gLog); fflush(gLog); }
+}
+
+static void SavePrefs(void)
+{
+    FSSpec app, spec;
+    Str255 pname;
+    short  ref;
+    long   n;
+    char   text[512];
+    OSErr  err;
+    if (GetAppSpec(&app) != 0) return;
+    mcp_prefs_text(text, (long)sizeof text);
+    n = (long)strlen(text);                                  /* (0.8) depth16= order= ... only when not the default */
+    (void)mo_prefs_text(&gOpts, MC_VARIANT_G3, text + n, (long)sizeof text - n);
+    CToPStr(kPrefsFileName, pname);
+    err = FSMakeFSSpec(app.vRefNum, app.parID, pname, &spec);
+    if (err == fnfErr) err = FSpCreate(&spec, 'ttxt', 'TEXT', smSystemScript);
+    if (err != noErr) return;
+    if (FSpOpenDF(&spec, fsRdWrPerm, &ref) != noErr) return;
+    n = (long)strlen(text);
+    (void)FSWrite(ref, &n, text);   /* (F5) SetEOF even after a failed/partial write */
+    (void)SetEOF(ref, n);
+    FSClose(ref);
+}
+
+static void LoadPrefs(void)
+{
+    FSSpec app, spec;
+    Str255 pname;
+    short  ref;
+    long   n;
+    char   text[512], line[200];
+    mo_defaults(&gOpts, MC_VARIANT_G3);                      /* (0.8) */
+    if (GetAppSpec(&app) != 0) return;
+    CToPStr(kPrefsFileName, pname);
+    if (FSMakeFSSpec(app.vRefNum, app.parID, pname, &spec) != noErr) return;
+    if (FSpOpenDF(&spec, fsRdPerm, &ref) != noErr) return;
+    n = (long)sizeof(text) - 1;
+    (void)FSRead(ref, &n, text);
+    FSClose(ref);
+    if (n < 0) n = 0;
+    text[n] = 0;
+    (void)mo_prefs_apply(&gOpts, text);                      /* (0.8) */
+    if (mcp_prefs_apply(text) == 0)
+    {
+        sprintf(line, "Prefs: source %.40s%s%.60s.\n", mcp_current()->name,
+                mcp_sub_count(mcp_current()) > 1 ? ", collection " : "",
+                mcp_sub_count(mcp_current()) > 1
+                ? mcp_sub_name(mcp_current(), mcp_sub_current(mcp_current())) : "");
+        LogOnly(line);
+    }
+}
+
+/* the Source menu: the sources (Cmd-1..), then the collections */
+static void SrcMenuBuild(void)
+{
+    const McProvider *p = mcp_current();
+    Str255 t;
+    int    i, n = mcp_sub_count(p), cur = SrcIndex();
+    if (gMenuSource == NULL)
+    {
+        CToPStr("Source", t);
+        gMenuSource = NewMenu(kMenuSource, t);
+        if (gMenuSource == NULL) return;
+        InsertMenu(gMenuSource, 0);
+        DrawMenuBar();
+    }
+    while (CountMenuItems(gMenuSource) > 0) DeleteMenuItem(gMenuSource, 1);
+    for (i = 0; i < gNSrc; i++)
+    {
+        AppendLiteral(gMenuSource, gSrcProv[i]->name, (char)(i < 9 ? '1' + i : 0));
+        CheckItem(gMenuSource, (short)(i + 1), i == cur);
+    }
+    if (n > 1)
+    {
+        CToPStr("(-", t);
+        AppendMenu(gMenuSource, t);
+        for (i = 0; i < n && i < MCU_SUB_MAX; i++)
+        {
+            AppendLiteral(gMenuSource, mcp_sub_name(p, i), 0);
+            CheckItem(gMenuSource, (short)(gNSrc + 2 + i), i == mcp_sub_current(p));
+        }
+    }
+}
+
+static void SrcMenuState(int busy)
+{
+    short i, n;
+    if (gMenuSource == NULL) return;
+    n = CountMenuItems(gMenuSource);
+    for (i = 1; i <= n; i++)
+        if (busy || i == gNSrc + 1) DisableItem(gMenuSource, i); else EnableItem(gMenuSource, i);
+}
+
+
+/* ==================================================================
+   (0.8) Options menu: Thousands of colours while playing (both
+   builds); in the G3 build, or on a G3, also smooth/sharp renditions
+   first and the decoder skip level (stored in "Media Center Prefs";
+   the decoder does not read it yet: mc_opts.h). Check marks, no dialogs.
+   ================================================================== */
+#define kMenuOptions 132
+#define kOptDepth   1
+#define kOptSmooth  3
+#define kOptSharp   4
+#define kOptSkipAuto  6
+#define kOptSkipNever 7
+static MenuHandle gMenuOpt = NULL;
+
+static int OptFull(void)
+{
+    return MC_VARIANT_G3;               /* (fix 5) the G4 build never reorders */
+}
+
+static void ApplyOpts(void)
+{
+    mc_set_smooth(mo_smooth_active(&gOpts, MC_VARIANT_G3, gCpuG3));
+}
+
+static void OptMenuMarks(void)
+{
+    if (gMenuOpt == NULL) return;
+    CheckItem(gMenuOpt, kOptDepth, gOpts.depth16 != 0);
+    if (!OptFull()) return;
+    CheckItem(gMenuOpt, kOptSmooth, gOpts.smooth != 0);
+    CheckItem(gMenuOpt, kOptSharp, gOpts.smooth == 0);
+    CheckItem(gMenuOpt, kOptSkipAuto, gOpts.skip_never == 0);
+    CheckItem(gMenuOpt, kOptSkipNever, gOpts.skip_never != 0);
+}
+
+static void OptMenuBuild(void)
+{
+    Str255 t;
+    if (gMenuOpt != NULL) return;
+    CToPStr("Options", t);
+    gMenuOpt = NewMenu(kMenuOptions, t);
+    if (gMenuOpt == NULL) return;
+    AppendLiteral(gMenuOpt, "Thousands of Colours While Playing", 0);      /* 1 */
+    if (OptFull())
+    {
+        CToPStr("(-", t);
+        AppendMenu(gMenuOpt, t);                                          /* 2 */
+        AppendLiteral(gMenuOpt, "Smooth Renditions First", 0);            /* 3 */
+        AppendLiteral(gMenuOpt, "Sharp Renditions First", 0);             /* 4 */
+        CToPStr("(-", t);
+        AppendMenu(gMenuOpt, t);                                          /* 5 */
+        AppendLiteral(gMenuOpt, "Decoder Frame Skip: Auto", 0);           /* 6 */
+        AppendLiteral(gMenuOpt, "Decoder Frame Skip: Never", 0);          /* 7 */
+    }
+    InsertMenu(gMenuOpt, 0);
+    DrawMenuBar();
+    OptMenuMarks();
+}
+
+static void OptMenuPick(short item)
+{
+    char line[80];
+    switch (item)
+    {
+    case kOptDepth:
+        gOpts.depth16 = !gOpts.depth16;
+        DepthEvent(gOpts.depth16 ? MCD_EV_ENABLE : MCD_EV_DISABLE, 0);
+        break;
+    case kOptSmooth:  gOpts.smooth = 1; break;
+    case kOptSharp:   gOpts.smooth = 0; break;
+    case kOptSkipAuto:  gOpts.skip_never = 0; break;
+    case kOptSkipNever: gOpts.skip_never = 1; break;
+    default: return;
+    }
+    ApplyOpts();
+    OptMenuMarks();
+    SavePrefs();
+    sprintf(line, "Options: depth16 %s, order %s, decoder skip %s.\n",
+            gOpts.depth16 ? "on" : "off", gOpts.smooth ? "smooth" : "sharp",
+            gOpts.skip_never ? "never" : "auto");
+    LogOnly(line);
+}
+
+/* launch: the build's name on the LCD's detail line, once the CPU is
+   known; a G4 build on a G3 says (once, remembered in the prefs file)
+   that the G3 build plays better. A status line, never an alert. */
+static void ShowVariantNote(void)
+{
+    char t[100];
+    int  note = mcv_note(MC_VARIANT_G3, gCpuG3, gHasAltivec);
+    mcv_banner(MC_VARIANT_G3, gCpuG3, gHasAltivec, t, (long)sizeof t);
+    if (note == MCV_NOTE_G4_ON_G3 && !gOpts.hint_shown)
+    {
+        gOpts.hint_shown = 1;
+        SavePrefs();
+        Say("%s\n", MCV_HINT_G4_ON_G3);
+        if (gSkin) mcu_detail(&gCtl, MCV_HINT_G4_ON_G3);
+        return;
+    }
+    {
+        char d[120];
+        sprintf(d, "Classic Media Center %s", t);
+        Say("%s\n", d);
+        if (gSkin) mcu_detail(&gCtl, d);
+    }
+}
+
+/* dialog: the "Search ..." label above the field */
+static void SrcLabel(void)
+{
+    short  type;
+    Handle h;
+    Rect   r;
+    Str255 p;
+    char   t[100];
+    const McProvider *pr = mcp_current();
+    int    n = mcp_sub_count(pr);
+    if (gDlg == NULL) return;
+    mcu_source_placeholder(pr->key, pr->name, n > 1 ? mcp_sub_name(pr, mcp_sub_current(pr)) : "",
+                           t, (long)sizeof t - 1);
+    strcat(t, ":");
+    CToPStr(t, p);
+    GetDialogItem(gDlg, kItemLabel, &type, &h, &r);
+    SetDialogItemText(h, p);
+}
+
+/* the user changed the source or collection (any window) */
+static void SrcChanged(void)
+{
+    char line[160];
+    const McProvider *p = mcp_current();
+    gSearch.count = 0;
+    gListMode = 0;
+    gItem = -1;
+    gConfirmRow = -1;
+    gPage = 1;
+    gTerms[0] = 0;
+    SrcMenuBuild();
+    SavePrefs();
+    if (!gSkin && gDlg != NULL)
+    {
+        ClearList();
+        SrcLabel();
+        UpdateButtons();
+        Tell(mcp_sub_count(p) > 1 ? "Press Return to browse the collection, or type words."
+                                  : "Type a word or two and press Return.");
+    }
+    sprintf(line, "Source: %.40s%s%.60s.\n", p->name, mcp_sub_count(p) > 1 ? " / " : "",
+            mcp_sub_count(p) > 1 ? mcp_sub_name(p, mcp_sub_current(p)) : "");
+    LogOnly(line);
+}
+
+/* skin: the controller's collections from the registry */
+static void SkinSubs(void)
+{
+    static const char *names[MCU_SUB_MAX];
+    const McProvider *p = mcp_current();
+    int i, n = mcp_sub_count(p);
+    if (n > MCU_SUB_MAX) n = MCU_SUB_MAX;
+    for (i = 0; i < n; i++) names[i] = mcp_sub_name(p, i);
+    mcu_set_subs(&gCtl, n, names, mcp_sub_current(p));
+}
+
+/* skin: the controller's source = the registry's (launch, prefs, hook) */
+static void SkinSyncSource(void)
+{
+    mcu_set_source(&gCtl, SrcIndex());
+    SkinSubs();
+}
+
+static void CbSource(void *r, int src, int sub)
+{
+    (void)r;
+    if (src >= 0 && src < gNSrc)
+    {
+        (void)mcp_select(gSrcProv[src]->key);
+        SkinSubs();
+    }
+    if (sub >= 0) (void)mcp_sub_select(mcp_current(), sub);
+    SrcChanged();
+}
+
+/* Source menu item / Cmd-digit (both windows) */
+static void SrcMenuPick(short item)
+{
+    int i = item - 1, j = item - gNSrc - 2;
+    const McProvider *p = mcp_current();
+    if (gBusy || mcs_streaming()) return;   /* (F5) */
+    if (i >= 0 && i < gNSrc)
+    {
+        if (gSkin) (void)mcu_pick_source(&gCtl, i);
+        else if (gSrcProv[i] != p) { (void)mcp_select(gSrcProv[i]->key); SrcChanged(); }
+    }
+    else if (j >= 0 && j < mcp_sub_count(p))
+    {
+        if (gSkin) (void)mcu_pick_sub(&gCtl, j);
+        else if (j != mcp_sub_current(p)) { (void)mcp_sub_select(p, j); SrcChanged(); }
+    }
+}
+
+/* skin: a pop-up was clicked (W_SOURCE / W_SUB): the Toolbox pop-up
+   menu at the control, the current item over it */
+static void SkinPopup(int w)
+{
+    MenuHandle m;
+    Str255     p;
+    McRect     k;
+    Point      pt;
+    long       mr = 0;
+    int        i, n = mcu_popup_count(&gCtl, w), cur = mcu_popup_current(&gCtl, w);
+    p[0] = 0;
+    m = n > 0 ? NewMenu(kMenuPopup, p) : NULL;
+    if (m != NULL)
+    {
+        for (i = 0; i < n; i++) AppendLiteral(m, mcu_popup_name(&gCtl, w, i), 0);
+        if (cur >= 0) CheckItem(m, (short)(cur + 1), true);
+        InsertMenu(m, -1);                   /* hierMenu: where pop-ups live */
+        mc_ui_wrect(&gCtl.ui, w, &k);
+        PortWin();
+        pt.h = k.l;
+        pt.v = k.t;
+        LocalToGlobal(&pt);
+        mr = PopUpMenuSelect(m, pt.v, pt.h, (short)(cur >= 0 ? cur + 1 : 1));
+        DeleteMenu(kMenuPopup);
+        DisposeMenu(m);
+    }
+    (void)mcu_popup_done(&gCtl, w, (short)(mr >> 16) == kMenuPopup ? (int)(mr & 0xFFFF) - 1 : -1);
+    SkinFlush();
 }
 
 /* ---------------- menus ---------------- */
@@ -1708,6 +2380,7 @@ static void SkinMenuState(void)
     if (da) EnableItem(gMenuEdit, 1); else DisableItem(gMenuEdit, 1);
     for (i = 3; i <= 7; i++)
         if (da || !gBusy) EnableItem(gMenuEdit, i); else DisableItem(gMenuEdit, i);
+    SrcMenuState(gBusy || mcs_streaming() || da);               /* (0.7) */
 }
 
 static void SkinMenu(long mr)
@@ -1727,6 +2400,12 @@ static void SkinMenu(long mr)
         break;
     case kMenuFile:
         if (item == 1) (void)mcu_quit(&gCtl);   /* CbQuit -> DoQuit */
+        break;
+    case kMenuSource:                           /* (0.7) */
+        SrcMenuPick(item);
+        break;
+    case kMenuOptions:                          /* (0.8) */
+        OptMenuPick(item);
         break;
     case kMenuEdit:
         if (SystemEdit((short)(item - 1))) break;
@@ -1847,6 +2526,9 @@ static void SkinMouse(EventRecord *ev, int busy)
     case MCU_CLICK_TRACK:
         SkinTrack(wid);
         break;
+    case MCU_CLICK_POPUP:                       /* (0.7) */
+        SkinPopup(wid);
+        break;
     case MCU_CLICK_FIELD:
         if (gTE != NULL)
         {   /* TEClick tracks with GetMouse = local coordinates of the
@@ -1892,6 +2574,7 @@ static void SkinOsEvent(EventRecord *ev)
     {
         int on = (ev->message & resumeFlag) != 0;
         gSuspended = !on;
+        DepthSuspendResume(on);                    /* (0.8) */
         SkinActivate(on);
     }
 }
@@ -2143,9 +2826,18 @@ static int SkinOpen(void)
     cb.cancel = CbCancel; cb.quit = CbQuit; cb.te_key = CbTeKey;
     cb.te_edit = CbTeEdit; cb.te_focus = CbTeFocus; cb.flash = CbFlash;
     cb.options = NULL;
+    cb.source = CbSource;                   /* (0.7) */
     mcu_init(&gCtl, &cb);
+    {
+        int i;
+        for (i = 0; i < gNSrc; i++)
+            (void)mcu_add_source(&gCtl, gSrcProv[i]->key, gSrcProv[i]->name);
+        SkinSyncSource();
+    }
     gSkin = 1;
     SkinMenus();
+    SrcMenuBuild();
+    OptMenuBuild();                  /* (0.8) */
     SkinFlush();                     /* paint the GWorld before showing */
     ShowWindow(gWin);
     SelectWindow(gWin);
@@ -2186,6 +2878,8 @@ static void DoKey(EventRecord *ev)
         { SelectDialogItemText(gDlg, kItemTerms, 0, 32767); return; }
         if (c == 'p' || c == 'P') { FlashButton(kItemPlay); DoPlay(); return; }
         if (c == '[') { FlashButton(kItemBack); DoBack(); return; }
+        if (c >= '1' && c <= '9' && (c - '0') <= gNSrc)   /* (0.7, F5) sources only: 6..9 would pick collections */
+        { SrcMenuPick((short)(c - '0')); return; }
         return;
     }
     if (c == 0x0D) { FlashButton(kItemSearch); DoSearchBusy(0); return; }
@@ -2231,6 +2925,16 @@ static void DoMouse(EventRecord *ev)
     case inSysWindow:
         SystemClick(ev, w);
         break;
+    case inMenuBar:                         /* (0.7) the Source menu */
+        {
+            long mr;
+            SrcMenuState(gBusy || mcs_streaming());   /* (F5) */
+            mr = MenuSelect(ev->where);
+            if ((short)(mr >> 16) == kMenuSource) SrcMenuPick((short)(mr & 0xFFFF));
+            if ((short)(mr >> 16) == kMenuOptions) OptMenuPick((short)(mr & 0xFFFF));   /* (0.8) */
+            HiliteMenu(0);
+        }
+        break;
     }
 }
 
@@ -2239,6 +2943,8 @@ static int StreamPass(void)
 {
     int moved = mcs_poll();
     mcs_status_tick();
+    DepthPoll();                                   /* (0.8) a streamed film ended */
+    DepthBackgroundPoll();                         /* (fix 1+2) who is in front, is QuickTime Player alive */
     if (gStopStream) DoStopStreaming();
     if (gQuitAsk)
     {
@@ -2296,6 +3002,7 @@ static void EventLoop(void)
             {
                 EventRecord a = ev;
                 int on = (ev.message & resumeFlag) != 0;
+                DepthSuspendResume(on);                    /* (0.8) */
                 a.what = activateEvt;
                 a.message = (long)gDlg;
                 a.modifiers = (short)(on ? activeFlag : 0);
@@ -2310,6 +3017,63 @@ static void EventLoop(void)
         }
         moved = StreamPass();
     }
+}
+
+/* (0.7c) YouTube: seconds for the signed-URL age (TickCount wraps after
+   ~2 years of uptime: harmless) */
+static unsigned long YtClock(void)
+{
+    return (unsigned long)TickCount() / 60UL;
+}
+
+/* (0.7c) "Media Center YouTube" beside the app: key=value lines that
+   replace the built-in innertube client strings (BUILD_NOTES_07C.md),
+   so a new client version needs no rebuild. Absent = built-in values. */
+static void ReadYouTubeFile(void)
+{
+    FSSpec app, spec;
+    Str255 pname;
+    short  ref;
+    long   n;
+    int    used;
+    static char text[4096];
+
+    if (GetAppSpec(&app) != 0) return;
+    CToPStr(kYouTubeFileName, pname);
+    if (FSMakeFSSpec(app.vRefNum, app.parID, pname, &spec) != noErr) return;
+    if (FSpOpenDF(&spec, fsRdPerm, &ref) != noErr) return;
+    n = (long)sizeof(text) - 1;
+    (void)FSRead(ref, &n, text);
+    FSClose(ref);
+    if (n < 0) n = 0;
+    text[n] = 0;
+    used = mc_yt_cfg_text(text, n);
+    Say("YouTube: %d setting(s) taken from \"%s\".\n", used, kYouTubeFileName);
+}
+
+/* (0.7d) "Media Center Collections" beside the app: lines "id|Display
+   name" that replace the built-in Archive Collections pick list
+   (BUILD_NOTES_07D.md). Absent or empty = the built-in table. */
+static void ReadCollectionsFile(void)
+{
+    FSSpec app, spec;
+    Str255 pname;
+    short  ref;
+    long   n;
+    int    used;
+    static char text[2048];
+
+    if (GetAppSpec(&app) != 0) return;
+    CToPStr(kCollectionsFileName, pname);
+    if (FSMakeFSSpec(app.vRefNum, app.parID, pname, &spec) != noErr) return;
+    if (FSpOpenDF(&spec, fsRdPerm, &ref) != noErr) return;
+    n = (long)sizeof(text) - 1;
+    (void)FSRead(ref, &n, text);
+    FSClose(ref);
+    if (n < 0) n = 0;
+    text[n] = 0;
+    used = mc_iac_cfg_text(text, n);
+    Say("Collections: %d entr(ies) in use (file \"%s\").\n", used, kCollectionsFileName);
 }
 
 /* Test hook: a file "Media Center Query" beside the app. Line 1 = the
@@ -2352,6 +3116,36 @@ static void HookRun(void)
     rc = mcf_hook_run(&gEnv, &gHookSpec, &gSearch, &gMeta, gUrls);
     Busy(0);
     Say(rc == 0 ? "\nDone.\n" : "\nFAILED.\n");
+    if (gHookSpec.stay)
+    {   /* (0.7) "stay": the hook's source and results in the window,
+           nothing played; only a Quit (Apple event, menu) ends it */
+        char msg[160];
+        if (gSkin) SkinSyncSource();
+        SrcMenuBuild();
+        SrcLabel();
+        sprintf(gTerms, "%.250s", gHookSpec.query);
+        gPage = 1;
+        gListMode = 0;
+        gItem = -1;
+        if (rc == 0 && gSearch.count > 0)
+        {
+            FillResults(-1);
+            msg[0] = 0;
+            if (gSearch.numFound >= 0) sprintf(msg, "%ld items found; ", gSearch.numFound);
+            sprintf(msg + strlen(msg), "showing 1-%d.%s", gSearch.count,
+                    gSkin ? "" : " Pick one and click Play to see its videos.");
+            Tell(msg);
+            if (gSkin)
+            {
+                mcu_detail(&gCtl, "Pick one and click Play (or press Enter) to see its videos.");
+                SkinFlush();
+            }
+        }
+        else if (rc == 0 && gSkin) { SkinSyncSource(); SkinFlush(); }  /* empty: the source's LCD */
+        LogOnly("Hook: stay (the window waits for Quit).\n");
+        EventLoop();
+        return;
+    }
     if (mcs_streaming())
     {   /* (0.5s) QuickTime reads the film from us: keep serving */
         Say("Serving the film to QuickTime Player (hook: serve %ld s, "
@@ -2376,7 +3170,7 @@ int main(void)
     FlushEvents(everyEvent, 0);
     InstallAEHandlers();
     OpenLog();                  /* truncates the old log (see the diff) */
-    Say("Classic Media Center 0.6.1 -- Internet Archive films in "
+    Say("Classic Media Center " MC_VERSION_FULL " -- Internet Archive films in "
         "QuickTime Player 6. https via macTLS (BearSSL), streamed through "
         "a local proxy.\n");
     {
@@ -2397,6 +3191,10 @@ int main(void)
     gOTReady = 1;
     SetupEnv();
     SetupStreaming();          /* (0.5s) */
+    SrcCollect();              /* (0.7) the sources offered */
+    LoadPrefs();               /* (0.7) source= / sub= */
+    mcd_init(&gDepth, gOpts.depth16);   /* (0.8) options came with the prefs file */
+    ApplyOpts();
 
     /* (0.6) the skin at Thousands of colours or more, else 0.5u's dialog */
     gSkin = SkinOpen();
@@ -2412,16 +3210,22 @@ int main(void)
     EnableDlgItem(kItemStop, 0);
     EnableDlgItem(kItemBack, 0);
     SelectDialogItemText(gDlg, kItemTerms, 0, 32767);
+    SrcMenuBuild();            /* (0.7) Source menu + Cmd-1..: the dialog too */
+    OptMenuBuild();            /* (0.8) */
+    SrcLabel();
     }
     gHook = ReadQueryFile(&gHookSpec);
     if (gHook) HookRun();
     else
     {
         Tell("Type a word or two (e.g. popeye) and press Return.");
+        ShowVariantNote();                              /* (0.8) */
         Say("Event loop.\n");
         EventLoop();
     }
 
+    gPlayKind = 0;
+    DepthEvent(MCD_EV_QUIT, 0);       /* (0.8) the screen goes back, whatever happened */
     if (gSkin) SkinClose();
     else
     {

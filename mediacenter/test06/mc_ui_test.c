@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "mc_ui.h"
+#include "mc_provider.h"          /* (0.7) MCP_ID_* */
 
 static int fails = 0, checks = 0;
 static void check(const char *what, int ok)
@@ -535,6 +536,161 @@ static void t_verdict(void)
     mc_set_decoder_level(MC_DECODER_BASELINE);
 }
 
+/* ---------------- (0.7) sources: pop-ups, Cmd-1..5, placeholder ---------------- */
+static int gSrcCalls, gLastSrc, gLastSub;
+static const char *const kSubs[3] = { "Computer Chronicles", "Prelinger Archives", "Classic TV" };
+static void cb_source(void *r, int src, int sub)
+{
+    (void)r;
+    gSrcCalls++; gLastSrc = src; gLastSub = sub;
+    /* the app: a new source refills the collections (only key 1 has some) */
+    if (src >= 0) mcu_set_subs(&C, src == 1 ? 3 : 0, kSubs, 0);
+}
+static void sources(void)
+{
+    McUiCb cb = C.cb;
+    cb.source = cb_source;
+    C.cb = cb;
+    mcu_clear_sources(&C);
+    EQ("five sources", mcu_add_source(&C, "archive", "Internet Archive") + mcu_add_source(&C, "collections", "Archive Collections")
+       + mcu_add_source(&C, "youtube", "YouTube") + mcu_add_source(&C, "peertube", "PeerTube")
+       + mcu_add_source(&C, "nasa", "NASA"), 0 + 1 + 2 + 3 + 4);
+    mcu_set_source(&C, 0);
+    gSrcCalls = 0;
+}
+static void t_sources(void)
+{
+    int hit, x, y, part;
+    McRect fr;
+    fresh();
+    EQ("0.6 layout: no source pop-up", mc_ui_shown(&C.ui, W_SOURCE), 0);
+    mc_ui_wrect(&C.ui, W_FIELD, &fr);
+    EQ("0.6 field left", fr.l, 12);
+    sources();
+    STR("pop-up title", C.ui.src_label, "Internet Archive");
+    STR("archive placeholder", C.ui.placeholder, "Search the Internet Archive for films");
+    EQ("source pop-up shown", mc_ui_shown(&C.ui, W_SOURCE), 1);
+    EQ("source pop-up enabled", en(W_SOURCE), 1);
+    EQ("no 2nd pop-up for archive", mc_ui_shown(&C.ui, W_SUB), 0);
+    mc_ui_wrect(&C.ui, W_FIELD, &fr);
+    EQ("field beside the pop-up", fr.l, 146);
+    EQ("popup count", mcu_popup_count(&C, W_SOURCE), 5);
+    STR("popup item 4", mcu_popup_name(&C, W_SOURCE, 4), "NASA");
+    EQ("popup current", mcu_popup_current(&C, W_SOURCE), 0);
+    /* the pop-up: click -> POPUP (pressed), the shell's menu -> done */
+    ctr(W_SOURCE, &x, &y);
+    EQ("click on the pop-up", mcu_click(&C, x, y, 0, 0, &hit, &part), MCU_CLICK_POPUP);
+    EQ("its widget", hit, W_SOURCE);
+    EQ("drawn pressed", C.ui.pressed, W_SOURCE);
+    EQ("menu dismissed: nothing", mcu_popup_done(&C, W_SOURCE, -1), 0);
+    EQ("not pressed after", C.ui.pressed, W_NONE);
+    EQ("no callback", gSrcCalls, 0);
+    results(25);
+    (void)click(W_SOURCE, 0, &hit);
+    EQ("pick YouTube", mcu_popup_done(&C, W_SOURCE, 2), 1);
+    EQ("callback", gSrcCalls * 10 + gLastSrc, 12);
+    EQ("callback sub", gLastSub, -1);
+    EQ("results cleared", C.ui.nrows, 0);
+    EQ("search screen", C.ui.screen, MC_SCR_SEARCH);
+    STR("YouTube placeholder", C.ui.placeholder, "Search YouTube");
+    STR("YouTube title", C.ui.src_label, "YouTube");
+    STR("YouTube LCD", C.ui.lcd_head, "YouTube \xE1 360p \xE1 via local proxy");
+    STR("list hint", C.ui.list_hint, "Videos from YouTube");
+    EQ("same source again: nothing", mcu_popup_done(&C, W_SOURCE, 2), 0);
+    EQ("bad index: nothing", mcu_pick_source(&C, 7), 0);
+    /* Cmd-1..Cmd-5 */
+    EQ("Cmd-5", cmd('5'), MC_ACT_MOVED);
+    STR("NASA placeholder", C.ui.placeholder, "Search NASA videos");
+    EQ("NASA current", C.src, 4);
+    (void)cmd('4');
+    STR("PeerTube placeholder", C.ui.placeholder, "Search PeerTube videos");
+    (void)cmd('9');
+    EQ("Cmd-9: no 9th source", C.src, 3);
+    (void)cmd('1');
+    STR("Cmd-1 archive", C.ui.src_label, "Internet Archive");
+    /* (F5) while a film streams (serving) the pop-ups and Cmd-digits are off */
+    mcu_set_serving(&C, 1);
+    ctr(W_SOURCE, &x, &y);
+    EQ("streaming: pop-up click refused", mcu_click(&C, x, y, 0, 0, &hit, &part), MCU_CLICK_NONE);
+    EQ("streaming: not pressed", C.ui.pressed, W_NONE);
+    EQ("streaming: pick refused", mcu_pick_source(&C, 2), 0);
+    EQ("streaming: popup_done refused", mcu_popup_done(&C, W_SOURCE, 2), 0);
+    (void)cmd('3');
+    EQ("streaming: Cmd-3 ignored", C.src, 0);
+    mcu_set_serving(&C, 0);
+    EQ("not streaming: pick works again", mcu_pick_source(&C, 2), 1);
+    EQ("  and back", mcu_pick_source(&C, 0), 1);
+    /* collections: the second pop-up */
+    gSrcCalls = 0;
+    (void)cmd('2');
+    EQ("collections picked", gSrcCalls, 1);
+    EQ("2nd pop-up shown", mc_ui_shown(&C.ui, W_SUB), 1);
+    EQ("2nd pop-up enabled", en(W_SUB), 1);
+    STR("2nd pop-up title", C.ui.sub_label, "Computer Chronicles");
+    STR("browse placeholder", C.ui.placeholder, "Browse Computer Chronicles");
+    STR("collections LCD", C.ui.lcd_head, "Archive Collections \xE1 Computer Chronicles");
+    EQ("sub count", mcu_popup_count(&C, W_SUB), 3);
+    ctr(W_SUB, &x, &y);
+    EQ("click 2nd pop-up", mcu_click(&C, x, y, 0, 0, &hit, &part), MCU_CLICK_POPUP);
+    EQ("its widget", hit, W_SUB);
+    EQ("pick Prelinger", mcu_popup_done(&C, W_SUB, 1), 1);
+    EQ("sub callback", gLastSrc * 10 + gLastSub, -10 + 1);
+    STR("Prelinger placeholder", C.ui.placeholder, "Browse Prelinger Archives");
+    STR("Prelinger title", C.ui.sub_label, "Prelinger Archives");
+    /* browse (no words): the heading is the collection */
+    memset(&gS, 0, sizeof gS);
+    gS.count = 2; gS.numFound = 2; gS.prov = MCP_ID_COLLECTIONS;
+    strcpy(gS.hits[0].title, "A"); strcpy(gS.hits[1].title, "B");
+    mcu_show_results(&C, &gS, "", 1, -1);
+    STR("browse heading", C.ui.heading, "Prelinger Archives");
+    EQ("archive rows: one column", C.ui.cols, 0);
+    (void)cmd('3');
+    EQ("YouTube: 2nd pop-up gone", mc_ui_shown(&C.ui, W_SUB), 0);
+    EQ("sub count 0", mcu_popup_count(&C, W_SUB), 0);
+    /* rows: title | channel | m:ss */
+    memset(&gS, 0, sizeof gS);
+    gS.count = 2; gS.numFound = -1; gS.prov = MCP_ID_YOUTUBE;
+    strcpy(gS.hits[0].title, "Macintosh (1984)"); strcpy(gS.hits[0].author, "Computer Chronicles");
+    gS.hits[0].dur_s = 1725;
+    strcpy(gS.hits[1].title, "Keynote"); gS.hits[1].dur_s = 6727;
+    mcu_show_results(&C, &gS, "mac", 1, -1);
+    EQ("columns on", C.ui.cols, 1);
+    STR("channel", C.ui.rows[0].who, "Computer Chronicles");
+    STR("length", C.ui.rows[0].size, "28:45");
+    STR("long length", C.ui.rows[1].size, "1:52:07");
+    STR("no channel", C.ui.rows[1].who, "");
+    /* busy: no source change, pop-up disabled */
+    mcu_set_busy(&C, 1);
+    EQ("busy: pop-up disabled", en(W_SOURCE), 0);
+    EQ("busy: click does nothing", click(W_SOURCE, 0, &hit), MCU_CLICK_NONE);
+    (void)cmd('5');
+    EQ("busy: Cmd-5 ignored", C.src, 2);
+    EQ("busy: pick refused", mcu_pick_source(&C, 0), 0);
+    mcu_set_busy(&C, 0);
+    /* prefs: "source=nasa" -> the index the shell restores */
+    EQ("prefs key -> index", mcu_source_index(&C, "nasa"), 4);
+    EQ("unknown key", mcu_source_index(&C, "bogus"), -1);
+    gSrcCalls = 0;
+    mcu_set_source(&C, mcu_source_index(&C, "nasa"));
+    EQ("restore: no callback", gSrcCalls, 0);
+    STR("restored placeholder", C.ui.placeholder, "Search NASA videos");
+    /* streaming LCD per source; archive keeps 0.6's */
+    mcu_status(&C, "Streaming via secure proxy: 212 KB/s, x");
+    STR("NASA streaming headline", C.ui.lcd_head, "NASA \xE1 via local proxy");
+    mcu_set_source(&C, 0);
+    mcu_status(&C, "Streaming via secure proxy: 212 KB/s, x");
+    STR("archive streaming headline", C.ui.lcd_head, "Streaming to QuickTime Player.");
+    {
+        char t[16];
+        mcu_fmt_len(0, t); STR("len 0", t, "");
+        mcu_fmt_len(59, t); STR("len 59", t, "0:59");
+        mcu_fmt_len(3600, t); STR("len 1h", t, "1:00:00");
+    }
+    /* Esc never touches the source */
+    (void)key(MC_K_ESC);
+    EQ("Esc: source kept", C.src, 0);
+}
+
 int main(void)
 {
     t_start();
@@ -545,6 +701,7 @@ int main(void)
     t_mouse();
     t_activate();
     t_verdict();
+    t_sources();
     printf("mc_ui_test: %d passed, %d failed\n", checks - fails, fails);
     return fails != 0;
 }

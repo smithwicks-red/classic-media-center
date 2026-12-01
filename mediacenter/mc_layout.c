@@ -21,14 +21,18 @@ static const McRect kRects[W_COUNT] =
     {  12, 321,  80, 345 },     /* W_BACK     */
     {  86, 321, 186, 345 },     /* W_MORE     */
     { 300, 321, 372, 345 },     /* W_STOP     */
-    { 384, 321, 468, 345 }      /* W_PLAY     */
+    { 384, 321, 468, 345 },     /* W_PLAY     */
+    {  12,  31, 140,  53 },     /* W_SOURCE   (0.7) */
+    { 300,  57, 466,  75 }      /* W_SUB      (0.7) */
 };
+/* (0.7) the field beside the source pop-up */
+static const McRect kFieldSrc = { 146, 31, 382, 53 };
 
 static const char *const kLabels[W_COUNT] =
 {
     "Classic Media Center", "", "", "", "Search", "", "", "",
     "Download first", "Skip certificate checks (unsafe)",
-    "Back", "More results", "Stop", "Play"
+    "Back", "More results", "Stop", "Play", "", ""
 };
 
 /* inside the list well: rows on the left, the scroller on the right */
@@ -84,6 +88,20 @@ void mc_ui_init(McUi *ui)
     mc_ui_dirty_all(ui);
 }
 
+int mc_ui_shown(const McUi *ui, int w)
+{
+    if (w == W_SOURCE) return ui->src_label[0] != 0;
+    if (w == W_SUB) return ui->src_label[0] != 0 && ui->sub_label[0] != 0;
+    return w >= 0 && w < W_COUNT;
+}
+
+void mc_ui_wrect(const McUi *ui, int w, McRect *r)
+{
+    if (!mc_ui_shown(ui, w)) { mc_rect_set(r, 0, 0, 0, 0); return; }
+    if (w == W_FIELD && ui->src_label[0]) { *r = kFieldSrc; return; }
+    *r = kRects[w];
+}
+
 int mc_ui_primary(const McUi *ui)
 {
     if (ui->screen == MC_SCR_SEARCH || ui->focus == MC_FOC_FIELD) return W_SEARCH;
@@ -112,6 +130,8 @@ void mc_ui_sync(McUi *ui)
     setflag(ui, W_FIELD,   MC_WF_ENABLED, idle);
     setflag(ui, W_SEARCH,  MC_WF_ENABLED, idle);
     setflag(ui, W_LIST,    MC_WF_ENABLED, idle);
+    setflag(ui, W_SOURCE,  MC_WF_ENABLED, idle && mc_ui_shown(ui, W_SOURCE));
+    setflag(ui, W_SUB,     MC_WF_ENABLED, idle && mc_ui_shown(ui, W_SUB));
     setflag(ui, W_DLFIRST, MC_WF_ENABLED, idle);
     setflag(ui, W_INSECURE, MC_WF_ENABLED, idle);
     setflag(ui, W_PLAY,    MC_WF_ENABLED, idle && ui->screen != MC_SCR_SEARCH
@@ -220,14 +240,15 @@ static int inrect(const McRect *r, int x, int y)
 int mc_ui_hit(const McUi *ui, int x, int y, int *part, int *row)
 {
     int    w;
-    McRect s, th, rr;
+    McRect s, th, rr, k;
     *part = MC_PART_ROW;
     *row = -1;
-    for (w = W_CLOSE; w < W_COUNT; w++)
+    for (w = W_COUNT - 1; w >= W_CLOSE; w--)   /* (0.7) W_SUB lies on W_HEADING */
     {
         if (w == W_HEADING || w == W_LCD || w == W_SHADE)
             continue;                                   /* metal: drag */
-        if (!inrect(&kRects[w], x, y)) continue;
+        mc_ui_wrect(ui, w, &k);
+        if (!inrect(&k, x, y)) continue;
         if (w == W_LIST)
         {
             scroller_rect(&s);
@@ -471,15 +492,19 @@ void mc_ui_render(const McUi *ui, McCanvas *cv, const McRect *clip)
             case W_SHADE:
                 /* 0.6: no collapse button (owner decision, U3): metal only */
                 break;
+            case W_SOURCE: case W_SUB:
+                if (mc_ui_shown(ui, w)) mc_skin_popup(cv, &kRects[w], st(ui, w));
+                break;
             case W_FIELD:
-                mc_skin_field(cv, &kRects[w], ui->focus == MC_FOC_FIELD && ui->active
+                mc_ui_wrect(ui, w, &b);
+                mc_skin_field(cv, &b, ui->focus == MC_FOC_FIELD && ui->active
                               && (ui->flags[w] & MC_WF_ENABLED),
                               (ui->flags[w] & MC_WF_ENABLED) != 0);
                 if (ui->draw_field_text && ui->focus == MC_FOC_FIELD && ui->active
                     && !ui->busy && ui->field[0] == 0)
                 {
                     /* the host's stand-in for TextEdit's caret */
-                    mc_skin_caret(cv, 23, 36, 49);
+                    mc_skin_caret(cv, b.l + 11, 36, 49);
                 }
                 break;
             case W_SEARCH: case W_BACK: case W_MORE: case W_STOP: case W_PLAY:
@@ -550,15 +575,42 @@ int mc_ui_runs(const McUi *ui, const McRect *clip, McRun *out, int max)
         ui->active ? 36 : 122, 1);
 
     /* search field (host only; on the Mac TextEdit draws it) */
+    mc_ui_wrect(ui, W_FIELD, &r);
     if (ui->field[0] && ui->draw_field_text)
-        run(&R, ui->field, 23, 34, 372, 51, 46, MC_F_UI, 12, MC_AL_LEFT, 0, 0, 0, 0);
+        run(&R, ui->field, r.l + 11, 34, r.r - 10, 51, 46, MC_F_UI, 12, MC_AL_LEFT, 0, 0, 0, 0);
     else if (ui->field[0] == 0)
-        run(&R, "Search the Internet Archive for films", 27, 34, 372, 51, 46,
-            MC_F_UI, 12, MC_AL_LEFT, 158, 158, 162, 0);
+        run(&R, ui->placeholder[0] ? ui->placeholder : "Search the Internet Archive for films",
+            r.l + 15, 34, r.r - 10, 51, 46, MC_F_UI, 12, MC_AL_LEFT, 158, 158, 162, 0);
 
-    /* heading */
-    run(&R, ui->heading, 15, 56, 320, 77, 72, MC_F_HEAD, 16, MC_AL_LEFT, 30, 30, 32, 1);
-    run(&R, ui->head_right, 300, 58, 465, 77, 72, MC_F_SMALL, 10, MC_AL_RIGHT, 70, 70, 74, 1);
+    /* (0.7) the pop-ups' titles: Geneva, black (grey while busy) */
+    if (mc_ui_shown(ui, W_SOURCE))
+    {
+        const McRect *k = &kRects[W_SOURCE];
+        en = (ui->flags[W_SOURCE] & MC_WF_ENABLED) != 0;
+        grey(en, &v);
+        run(&R, ui->src_label, k->l + 9, k->t, k->r - 20, k->b, k->t + 15, MC_F_UI, 12,
+            MC_AL_LEFT, v, v, v, 0);
+    }
+    if (mc_ui_shown(ui, W_SUB))
+    {
+        const McRect *k = &kRects[W_SUB];
+        en = (ui->flags[W_SUB] & MC_WF_ENABLED) != 0;
+        grey(en, &v);
+        run(&R, ui->sub_label, k->l + 8, k->t, k->r - 20, k->b, k->t + 13, MC_F_SMALL, 10,
+            MC_AL_LEFT, v, v, v, 0);
+    }
+
+    /* heading ((0.7) narrower beside the collection pop-up) */
+    if (mc_ui_shown(ui, W_SUB))
+    {
+        run(&R, ui->heading, 15, 56, 186, 77, 72, MC_F_HEAD, 16, MC_AL_LEFT, 30, 30, 32, 1);
+        run(&R, ui->head_right, 190, 58, 294, 77, 72, MC_F_SMALL, 10, MC_AL_RIGHT, 70, 70, 74, 1);
+    }
+    else
+    {
+        run(&R, ui->heading, 15, 56, 320, 77, 72, MC_F_HEAD, 16, MC_AL_LEFT, 30, 30, 32, 1);
+        run(&R, ui->head_right, 300, 58, 465, 77, 72, MC_F_SMALL, 10, MC_AL_RIGHT, 70, 70, 74, 1);
+    }
 
     /* buttons */
     for (w = W_SEARCH; w < W_COUNT; w++)
@@ -589,6 +641,16 @@ int mc_ui_runs(const McUi *ui, const McRect *clip, McRun *out, int max)
         int sv = hi ? 236 : (ui->active ? 96 : 130);
         mc_ui_row_rect(ui, i, &r);
         if (!mc_rect_sect(&r, clip, &o)) continue;
+        if (ui->screen != MC_SCR_FILES && ui->cols)
+        {   /* (0.7) title | channel | m:ss */
+            run(&R, ui->rows[i].text, r.l + 7, r.t, 262, r.b, r.t + 12, MC_F_UI, 12,
+                MC_AL_LEFT, tv, tv, tv, 0);
+            run(&R, ui->rows[i].who, 268, r.t, 400, r.b, r.t + 12, MC_F_SMALL, 10,
+                MC_AL_LEFT, sv, sv, sv, 0);
+            run(&R, ui->rows[i].size, 402, r.t, r.r - 6, r.b, r.t + 12, MC_F_SMALL, 10,
+                MC_AL_RIGHT, sv, sv, sv, 0);
+            continue;
+        }
         if (ui->screen != MC_SCR_FILES)
         {
             run(&R, ui->rows[i].text, r.l + 7, r.t, r.r - 6, r.b, r.t + 12, MC_F_UI, 12,

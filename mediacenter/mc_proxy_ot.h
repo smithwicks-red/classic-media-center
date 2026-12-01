@@ -43,6 +43,7 @@ unsigned short mcpo_port(void);
 McpServer *mcpo_server(void);
 /* "Skip certificate checks" for the upstreams opened from now on */
 void mcpo_set_insecure(int on);
+void mcpo_set_user_agent(const char *ua);   /* (M70-F3) NULL = default */
 /* accept calls, run the core, finish orderly closes. >0 = bytes moved */
 int  mcpo_poll(void);
 /* open QuickTime connections / parked upstreams / closing endpoints */

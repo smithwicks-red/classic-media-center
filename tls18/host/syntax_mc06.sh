@@ -10,7 +10,7 @@
 #   sh host/syntax_mc06.sh [path/to/0.5u/MediaCenter.c]
 cd "$(dirname "$0")/.."
 BASE=${1:-../../../base/b24-mediacenter-0.5u/mediacenter/MediaCenter.c}
-gcc -m32 -std=c89 -fsyntax-only -Wall -Wextra -Wno-unused-parameter -Wno-multichar -Wno-unknown-pragmas \
+gcc -m32 -std=c89 -fsyntax-only -DMC_VARIANT_G3=${MC_VARIANT_G3:-0} -Wall -Wextra -Wno-unused-parameter -Wno-multichar -Wno-unknown-pragmas \
   -Wno-sign-compare -Wno-missing-field-initializers \
   -include host/host_prefix.h -Ihost/machdr -include host/macstub06/mc06_syntax.h \
   -Ihost/macstub06 -Ihost/macstub05 -I. -Imactls/os9 -Imactls/bearssl/inc -I../mediacenter -I../proxy/src \

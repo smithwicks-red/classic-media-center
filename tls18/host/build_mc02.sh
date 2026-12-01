@@ -15,9 +15,11 @@ OURW="-Wall -Wextra -Wno-unused-function -Wno-multichar -Wdeclaration-after-stat
 $CC -std=c99 $BASE $OURW -c https_client.c -o $OUT/https_client.o
 $CC -std=c89 $BASE $OURW -Wno-long-long -c ../mediacenter/mc_core.c -o $OUT/mc_core.o
 $CC -std=c89 $BASE $OURW -Wno-long-long -c ../mediacenter/mc_fetch.c -o $OUT/mc_fetch.o
+$CC -std=c89 $BASE $OURW -c ../mediacenter/mc_provider.c -o $OUT/mc_provider.o
+$CC -std=c89 $BASE $OURW -c ../mediacenter/mc_prov_ia.c -o $OUT/mc_prov_ia.o
 $CC -std=c89 $BASE $OURW -c ../mediacenter/AVCReorder.c -o $OUT/AVCReorder.o   # (0.4)
 $CC -std=c99 $BASE -Wall -Wno-unused-function -Wno-multichar -Wno-unused-variable -c host/mc02_host.c -o $OUT/mc02_host.o
 OBJS="$(ls $OUT/bearssl_*.o) $(ls $OUT/g_*.o) $OUT/https_client.o $OUT/fake_mac.o $OUT/test_anchor.o"
 $CC -std=c99 $BASE -D_GNU_SOURCE -Wall -Wno-unused-function -c host/fake_mac.c -o $OUT/fake_mac.o
-$CC $BASE -o $OUT/mc02_host $OUT/mc02_host.o $OUT/mc_fetch.o $OUT/mc_core.o $OUT/AVCReorder.o $OBJS
+$CC $BASE -o $OUT/mc02_host $OUT/mc02_host.o $OUT/mc_fetch.o $OUT/mc_core.o $OUT/mc_provider.o $OUT/mc_prov_ia.o $OUT/AVCReorder.o $OBJS
 echo "built $OUT/mc02_host"

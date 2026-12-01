@@ -1,0 +1,8 @@
+# my list
+computerchronicles|Computer Chronicles
+
+bad id with spaces|x
+prelinger
+feature_films | Feature Films (long) 
+not an id!|x
+computerchronicles|dup

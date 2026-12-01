@@ -24,12 +24,19 @@
 #define MC_CORE_H
 
 /* ---------------- sizes (all fixed) ---------------- */
-#define MC_URLMAX      1024   /* same as kMaxURL in H264Stream.c     */
-#define MC_JSON_DEPTH  12     /* nesting deeper than this = error    */
+#define MC_URLMAX      2048   /* (0.7c) was 1024 (= kMaxURL in H264Stream.c);
+                                 googlevideo URLs are ~1130 chars. QuickTime
+                                 never sees them: https goes through the
+                                 proxy's short /t/TOKEN/ form */
+#define MC_JSON_DEPTH  18     /* (0.7c) room per McJson; the limit is
+                                 MC_JSON_DEPTH_STD unless McJson.deepMax
+                                 says more (YouTube needs 14)          */
+#define MC_JSON_DEPTH_STD 12  /* nesting deeper than this = error (or,
+                                 with McJson.deepSkip, skipped)       */
 #define MC_JSON_KEYMAX 32     /* keys are truncated to 31 chars      */
 #define MC_JSON_STRMAX 256    /* strings are truncated to 255 chars  */
 #define MC_MAXHITS     25     /* rows=25 in the search URL           */
-#define MC_IDMAX       104    /* archive identifiers are <= 100      */
+#define MC_IDMAX       160    /* archive ids <= 100; real NASA ids reach 123+ (F5) */
 #define MC_TITLEMAX    96
 #define MC_MAXCAND     8
 #define MC_NAMEMAX     200
@@ -39,6 +46,7 @@
 #define MC_DIRMAX      160
 #define MC_MAXATTEMPT  (1 + MC_MAXSRV)
 #define MC_MAXFILES    64     /* (0.3) the item's video file list    */
+#define MC_AUTHMAX     48     /* (0.7a) author / channel / uploader  */
 
 /* Largest picture we will hand to QuickTime. h264bsd itself has no
    hard cap (an SPS whose size does not fit its level only makes it
@@ -121,10 +129,31 @@ typedef struct McJson
     unsigned long hexV, utfCode, hiSurrogate;
     long slen;
     char str[MC_JSON_STRMAX];
+    /* (F5) opt-in: wantRaw=1 -> raw[] = the string value UNFOLDED (UTF-8 kept,
+       \u escapes re-encoded); read in the callback. The NASA provider needs
+       the exact nasa_id bytes for /asset/ (str[] folds an en-dash to '-') */
+    int  wantRaw;
+    long rlen;
+    char raw[MC_JSON_STRMAX];
     long bytes;
     int  err;
     McJsonEvent cb;
     void *user;
+    /* --- (0.7c) opt-in extras; mc_json_init leaves them 0 = off ---
+       lsink: if set, every string VALUE (not keys) is also copied here
+       in full, up to lsinkMax-1 chars + NUL; at its MC_J_STR event
+       lsinkLen = its length, or lsinkMax if it did not fit. Read it in
+       the callback (j->str / val stay cut at 255 as always).
+       deepSkip: 1 = a container that would nest deeper than
+       its depth limit is skipped silently (no events) instead of being
+       a syntax error (YouTube answers nest 39 deep). */
+    char *lsink;
+    long  lsinkMax, lsinkLen;
+    int   deepSkip;
+    int   deepMax;             /* 0 = MC_JSON_DEPTH_STD; at most
+                                  MC_JSON_DEPTH                       */
+    long  skipN;               /* private: open brackets being skipped */
+    int   skipQ;               /* private: 1 in a string, 2 after \  */
 } McJson;
 
 /* Scalar events: depth = containers enclosing the value; if
@@ -147,8 +176,13 @@ int  mc_json_finish(McJson *j);
 
 typedef struct
 {
-    char identifier[MC_IDMAX];
+    char identifier[MC_IDMAX];  /* provider's own id (IA identifier,
+                                   YouTube video id, PeerTube uuid ...) */
     char title[MC_TITLEMAX];
+    /* (0.7a) provider-independent extras; archive.org leaves them
+       empty (author "" and dur_s 0 = not known) */
+    char author[MC_AUTHMAX];
+    long dur_s;
 } McHit;
 
 typedef struct
@@ -156,6 +190,11 @@ typedef struct
     McHit hits[MC_MAXHITS];
     int   count;
     long  numFound;        /* -1 if absent */
+    int   more;            /* (0.7a) 1 = the provider says another page
+                              exists, 0 = no, -1 = unknown (archive.org:
+                              numFound decides) */
+    int   prov;            /* (0.7a) MCP_ID_* of the provider that
+                              filled it (set by mcf_search) */
     int   cur;             /* private */
     int   titleSeen;       /* private */
     McHit tmp;             /* private */
@@ -181,6 +220,7 @@ typedef struct
     unsigned long size;      /* bytes, clamped to 0xFFFFFFFF */
     int  width, height;      /* 0 if not stated */
     int  rank;
+    long uoff;               /* (0.7a) = McFile.uoff (0 = none)       */
 } McCand;
 
 /* (0.3) one row of an item's video file list */
@@ -205,6 +245,17 @@ typedef struct
     unsigned long key;        /* (0.6.1) mc_film_key: same film = same
                                  key (IA "original" stem, else own stem) */
     unsigned long skey;       /* (0.6.1) hash of the file's own stem    */
+    /* (0.7a) provider-independent extras (archive.org: all 0 / "").
+       Kept small: McMeta holds 64 of these (mc_test: < 32000 bytes) */
+    long uoff;                /* 1-based offset of the direct media URL
+                                 in McMeta.upool; 0 = the provider builds
+                                 it (archive.org: /download/ + servers)  */
+    unsigned short kbps;      /* bitrate in kbit/s if stated, else 0    */
+    short itag;               /* YouTube itag (18 = 360p MP4), else 0   */
+    char codec[5];            /* "avc1", "mp4v" ... if the source says;
+                                 "" = unknown (the moov decides)        */
+    unsigned char resolve;    /* 1 = the provider needs one more request
+                                 (McProvider.resolve_req) for the URL   */
 } McFile;
 #define MC_FILE_NOTE_NONE    0
 #define MC_FILE_NOTE_STUTTER 1  /* Main/High larger than 640x480, or
@@ -227,6 +278,15 @@ typedef struct
     int    droppedFiles;       /* did not fit / name too long */
     int    isDark;             /* item withdrawn */
     int    topKeys;            /* top-level keys seen (0 = "{}") */
+    /* (0.7a) provider-independent extras */
+    int    prov;               /* MCP_ID_* (set by mcf_meta)           */
+    char   author[MC_AUTHMAX];
+    long   dur_s;
+    char  *upool;              /* direct URLs, NUL-separated (mcp_pool_add):
+                                  a caller-owned buffer, NOT inside McMeta
+                                  (mcf_meta attaches its static one; NULL =
+                                  none: files needing a URL are dropped) */
+    long   upoolMax, upoolLen;
     /* private */
     McCand tmp;
     char   tmpTitle[MC_TITLEMAX];
@@ -283,8 +343,25 @@ typedef struct
        the hand-off. 0 = not given */
     long serve;
     long stop;
+    /* (0.7a) "source NAME": the provider (McProvider.key) to search
+       with; "" = the current one */
+    char source[16];
+    /* (0.7d) "collection ID": the sub-source (McSubSource key) of the
+       provider; "" = the current one. Implies "source collections" when
+       no source line is given */
+    char sub[64];
+    /* (0.7) "stay": search, show the results in the window, play
+       nothing, quit only on a Quit Apple event (screenshots) */
+    int  stay;
 } McHook;
-/* text = the whole file (CR, LF or CRLF lines). 1 = there is a query */
+/* text = the whole file (CR, LF or CRLF lines). 1 = there is a query
+   (0.7: or a "collection ID" / a "query" line with no words: browse;
+   or "stay": the window with that source, nothing searched).
+   (0.7) "query WORDS" on any line sets the words; then line 1 is a
+   keyword line too. Without a query line, line 1 is the words unless it
+   is exactly "stay", or exactly two words "source NAME" / "collection
+   ID" (so "source X" is valid on any line; to search the words "source
+   code" write "query source code"). */
 int  mc_hook_parse(const char *text, McHook *h);
 
 /* ---------------- d. URL attempts ---------------- */
@@ -373,6 +450,11 @@ int mc_avc_last_note(void);
    - Mac mini G4 1.25 GHz (AltiVec): 640x480 High+B 15.6 ms/frame.
    A G4 or an unknown CPU keeps the 0.4b size rule only.
    ================================================================== */
+/* (0.8) RETUNE COMING (job C3): every MC_G3_* value below is UNCHANGED in
+   0.8 on purpose. They are first guesses (BUILD_NOTES_061.md); the G3
+   verdict constants wait for the Pismo numbers and are retuned in this
+   one block. 0.8 only adds the smooth-first order, the YouTube
+   "may stutter" cap and the Thousands-of-colours switch around them. */
 #define MC_G3_MBS_PER_MHZ_BASE  40L   /* Baseline: MB/s per MHz, decode only */
 #define MC_G3_MBS_PER_MHZ_MAIN  30L   /* Main/High (CABAC)                   */
 #define MC_G3_BFRAME_PCT       110L   /* B-frames: work x 1.10               */
@@ -394,6 +476,18 @@ int mc_avc_last_note(void);
 /* the CPU, set once by the app (MediaCenter.c CpuFacts; host: MC_CPU_G3,
    MC_CPU_MHZ). Default: not a G3 -> every rule as in 0.6 */
 void mc_set_cpu(int g3, long mhz);
+/* (0.8) SMOOTH-FIRST rendition order. Set by the app: on when the CPU is
+   a G3 or this is the G3 build, and the "smooth first" pref is on (mc_opts.h
+   mo_smooth_active). Default 0 = every order exactly as in 0.7b. Read
+   by the providers' order code (IA: mc_meta_smooth_order below, NASA, PeerTube,
+   YouTube). */
+void mc_set_smooth(int on);
+int  mc_smooth(void);
+/* (0.8) re-sort m->cand for smooth-first: "512Kb MPEG4" first, then the
+   H.264 files smallest picture first (unknown size last), then plain
+   "MPEG4", then High-profile "h.264 IA" last. Stable. Only the order of
+   m->cand changes. */
+void mc_meta_smooth_order(McMeta *m);
 int  mc_cpu_g3(void);
 long mc_cpu_mhz(void);                 /* MC_G3_MHZ_UNKNOWN if 0 on a G3 */
 /* MBs/s x 100 for w x h at fps100 (0 -> MC_G3_FPS_UNKNOWN) */

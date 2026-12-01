@@ -56,6 +56,7 @@ static int   SaveAndOpenMovie(const char *name, const unsigned char *d, long n)
 #include "mc_fetch.h"
 #include "mc_proxy_ot.h"     /* (J5) */
 #include "mc_stream.h"       /* (J5) */
+#include "mc_prov_fixture.h" /* (0.7a) test provider 2 */
 
 static McfEnv   gEnv;
 static McSearch gS;
@@ -246,6 +247,40 @@ int main(int argc, char **argv)
     if (argc < 2) { fprintf(stderr, "usage\n"); return 2; }
     if ((s = getenv("MC_API")) != NULL) mc_api_base = s;
     if ((s = getenv("MC_DL")) != NULL) mc_dl_base = s;
+    mcp_register(&mc_prov_peertube);                   /* (0.7b) as the app does */
+    if ((s = getenv("MC_PT_SEARCH")) != NULL) mc_pt_search_base = s;
+    mcp_register(&mc_prov_youtube);                    /* (0.7c) as the app does */
+    if ((s = getenv("MC_YT_CONFIG")) != NULL)          /* (0.7c) "Media Center YouTube" */
+    {
+        static char yt[4096];
+        FILE *yf = fopen(s, "rb");
+        if (yf != NULL)
+        {
+            long yn = (long)fread(yt, 1, sizeof yt - 1, yf);
+            fclose(yf);
+            printf("YTCONFIG %d keys\n", mc_yt_cfg_text(yt, yn));
+        }
+    }
+    mcp_register(&mc_prov_collections);                /* (0.7d) as the app does */
+    mcp_register(&mc_prov_nasa);
+    if ((s = getenv("MC_NASA_API")) != NULL) mc_nasa_api_base = s;
+    if ((s = getenv("MC_NASA_HOST")) != NULL) mc_nasa_test_host = s;
+    if ((s = getenv("MC_COLLECTIONS")) != NULL)        /* (0.7d) "Media Center Collections" */
+    {
+        static char cl[2048];
+        FILE *cf = fopen(s, "rb");
+        if (cf != NULL)
+        {
+            long cn = (long)fread(cl, 1, sizeof cl - 1, cf);
+            fclose(cf);
+            printf("COLLECTIONS %d entries\n", mc_iac_cfg_text(cl, cn));
+        }
+    }
+    if ((s = getenv("MC_FIXTURE_BASE")) != NULL)        /* (0.7a) provider 2 */
+    {
+        mcp_fixture_base = s;
+        mcp_register(&mc_prov_fixture);
+    }
     if ((s = getenv("MC_HTTP_PORT")) != NULL) mcf_test_http_port = (unsigned short)atoi(s);
     if ((s = getenv("MC_HTTPS_PORT")) != NULL) mcf_test_https_port = (unsigned short)atoi(s);
     if ((s = getenv("CANCEL_AT_KB")) != NULL) gCancelKB = strtoul(s, NULL, 10);
@@ -285,7 +320,7 @@ int main(int argc, char **argv)
         rc = mcf_hook_run(&gEnv, &h, &gS, &gM, gUrls);
         hook = h;
         n = gS.count;
-        for (i = 0; i < n && i < 5; i++) Say("  %s | %s\n", gS.hits[i].identifier, gS.hits[i].title);
+        for (i = 0; i < n && i < 5; i++) { char hl[400]; mcf_hit_line(hl, (long)sizeof hl, i + 1, &gS.hits[i]); Say("%s\n", hl); }
     }
     if (gEnv.g3note[0]) printf("G3NOTE %s\n", gEnv.g3note);   /* (0.6.1) */
     printf("RESULT rc=%d mode=%d reused=%d bytes=%lu confirm=%d msg=%s\n", rc, gEnv.mode,

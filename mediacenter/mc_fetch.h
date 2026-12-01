@@ -159,12 +159,19 @@ void mcf_walk_free(McfWalk *w);
 int  mcf_get(McfEnv *e, const char *url, HC_BodyProc body, void *bref);
 int  mcf_search(McfEnv *e, const char *terms, int page, McSearch *s);
 int  mcf_meta(McfEnv *e, const char *id, McMeta *m);
+/* (M70-F4) "HIT n id title | author | m:ss" for the hook log (author or
+   length unknown = "-"); out is NUL-terminated within cap */
+void mcf_hit_line(char *out, long cap, int n, const McHit *h);
 int  mcf_fetch_moov(McfEnv *e, const char *url, unsigned char **moov,
                     long *moovLen, McfProbe *p);
 /* (0.5s) plain-http chain -> STREAM; "Download first" -> DOWNLOAD; an
    https chain -> PROXY if proxy_ok (a listener can be had), else DOWNLOAD */
 int  mcf_decide(int force, const McfProbe *p, int proxy_ok);
-void mcf_to_https(const char *url, char *out);
+/* (M70-F3) the User-Agent for the media GETs (moov, download, proxy) of the
+   item last resolved by MediaUrls: the provider's (YouTube: the ANDROID
+   player UA), or NULL = the app's */
+/* mcf_media_ua: declared in mc_provider.h */
+int mcf_to_https(const char *url, char *out);
 /* test hook: http port -> https port when making the download URL */
 extern unsigned short mcf_test_http_port, mcf_test_https_port;
 

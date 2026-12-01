@@ -17,7 +17,8 @@ mediacenter/mc_fetch.c mediacenter/mc_fetch.h mediacenter/mc_stream.c mediacente
 mediacenter/mc_proxy_ot.c mediacenter/mc_proxy_ot.h mediacenter/mc_notify.c mediacenter/mc_notify.h
 proxy/src/mc_proxy.c proxy/src/mc_proxy.h tls18/https_client.c tls18/https_client.h
 mediacenter/mc_ui.c mediacenter/mc_ui.h mediacenter/mc_layout.c mediacenter/mc_layout.h
-mediacenter/mc_skin.c mediacenter/mc_skin.h mediacenter/mc_demo.c mediacenter/mc_demo.h"
+mediacenter/mc_skin.c mediacenter/mc_skin.h mediacenter/mc_demo.c mediacenter/mc_demo.h
+mediacenter/mc_provider.c mediacenter/mc_provider.h mediacenter/mc_prov_ia.c mediacenter/mc_prov_pt.c mediacenter/mc_prov_yt.c mediacenter/mc_prov_iac.c mediacenter/mc_prov_nasa.c"
 for f in $FILES; do
   b=$(basename "$f")
   [ -f "$T/$f" ] || { echo "missing $T/$f"; exit 1; }

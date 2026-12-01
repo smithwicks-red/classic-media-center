@@ -20,7 +20,7 @@
 #define MCP_MAX_CONNS    8
 #define MCP_MAX_TOKENS   16
 #define MCP_MAX_PARK     4
-#define MCP_URL_CAP      1024
+#define MCP_URL_CAP      2048           /* (0.7c) was 1024: googlevideo */
 #define MCP_REQ_CAP      4096           /* request head limit (431)     */
 #define MCP_UHDR_CAP     4096           /* upstream head limit          */
 #define MCP_TARGET_CAP   1024
@@ -75,6 +75,10 @@ typedef struct McpConfig
     const char   *default_type;   /* NULL = upstream's, else video/quicktime */
     /* /a/<host>/<path> targets: 1 = allowed. NULL = /a/ disabled. */
     int         (*allow_host)(void *ctx, const char *host);
+    /* (M70-F4) optional: may an upstream 301/302/303/307/308 from from_host
+       go to to_host (tls = https)?  1 yes, 0 refuse (-> 502); NULL = yes */
+    int         (*redirect_ok)(void *ctx, const char *from_host,
+                               const char *to_host, int tls);
 } McpConfig;
 
 typedef struct McpStats
@@ -85,6 +89,7 @@ typedef struct McpStats
 } McpStats;
 
 typedef struct McpServer McpServer;
+void mcp_set_user_agent(McpServer *s, const char *ua);   /* (M70-F3) */
 struct McpReq;
 
 McpServer *mcp_new(const McpOps *ops, const McpConfig *cfg);

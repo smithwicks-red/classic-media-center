@@ -16,6 +16,8 @@ from PIL import Image
 NAMES = {0: "1_search", 1: "2_results", 2: "2b_results_play_pressed",
          3: "3_files", 4: "4_download", 5: "5_confirm", 6: "5b_error",
          7: "6_streaming", 8: "6b_quit_warning", 9: "7_inactive",
+         10: "8_youtube_results", 11: "9_collections_browse", 12: "10_nasa_results",
+         13: "11_youtube_search",
          50: "50_font_test", 99: "99_live"}
 
 def read_dump(path):

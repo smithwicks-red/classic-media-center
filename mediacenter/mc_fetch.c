@@ -37,6 +37,7 @@
 #include <Events.h>
 #include <DateTimeUtils.h>
 #include "mc_fetch.h"
+#include "mc_provider.h"                    /* (0.7a) */
 
 #define MCF_MAX_MOOV  (8UL * 1024UL * 1024UL)
 #define MCF_SKIP      (512UL * 1024UL)
@@ -330,12 +331,36 @@ static int ReqIdle(void *ref, int busy)
     return 0;
 }
 
+/* (M70-F4) host part of an http(s) URL, lower-cased, no port. 0 ok */
+static int UrlHostOf(const char *u, char *h, long cap)
+{
+    long n = 0;
+    if (strncmp(u, "https://", 8) == 0) u += 8;
+    else if (strncmp(u, "http://", 7) == 0) u += 7;
+    else return -1;
+    while (*u && *u != '/' && *u != ':' && *u != '?' && *u != '#')
+    {
+        if (n >= cap - 1) return -1;
+        h[n++] = (*u >= 'A' && *u <= 'Z') ? (char)(*u + 32) : *u;
+        u++;
+    }
+    h[n] = 0;
+    return n > 0 ? 0 : -1;
+}
+
 static int ReqRedirect(void *ref, int status, const char *from,
                        const char *to)
 {
     McfReq *q = (McfReq *)ref;
-    (void)from;
+    char fh[128], th[128];
     L(q->e, "  %d -> %.400s\n", status, to);
+    /* (M70-F4) the provider's redirect rule (googlevideo: media suffix only) */
+    if (UrlHostOf(from, fh, sizeof fh) == 0 && UrlHostOf(to, th, sizeof th) == 0
+        && !mcp_redirect_allowed(fh, th, IsHttps(to)))
+    {
+        L(q->e, "  redirect refused: %.100s is not allowed for this item\n", th);
+        return 1;
+    }
     if (IsHttps(to)) q->saw_https = 1;
     return 0;
 }
@@ -376,7 +401,11 @@ static int JsonBody(void *ref, const unsigned char *d, unsigned long n)
     return 0;
 }
 
-int mcf_get(McfEnv *e, const char *url, HC_BodyProc body, void *bref)
+/* (0.7a) badMsg: the provider's "not JSON" sentence. (0.7c) pr: the
+   provider's request when it has headers / a POST body / its own
+   User-Agent (NULL = a plain GET, byte-identical to 0.7b) */
+static int Get1(McfEnv *e, const char *url, HC_BodyProc body, void *bref,
+                const char *badMsg, const McReq *pr)
 {
     HC_Request rq;
     McfReq     q;
@@ -387,13 +416,25 @@ int mcf_get(McfEnv *e, const char *url, HC_BodyProc body, void *bref)
     q.inner = body;
     q.iref = bref;
     SetupReq(e, &rq, &q, url, JsonBody);
-    L(e, "GET %.400s\n", url);
+    if (pr != NULL)
+    {
+        rq.extra_headers = pr->headers;
+        if (pr->ua != NULL) rq.user_agent = pr->ua;
+        if (pr->body != NULL)
+        {
+            rq.post_data = pr->body;
+            rq.post_len = (unsigned long)pr->bodyLen;
+        }
+    }
+    if (pr != NULL && pr->body != NULL)
+        L(e, "POST %.400s (%ld bytes)\n", url, pr->bodyLen);
+    else
+        L(e, "GET %.400s\n", url);
     rc = HC_Get(&rq, &e->res);
     LogResult(e, rc);
     if (q.bad_body)
     {
-        Copy(e->message, "The answer was not what archive.org usually sends.",
-             sizeof e->message);
+        Copy(e->message, badMsg, sizeof e->message);
         return MCF_ERR_FORMAT;
     }
     if (q.cancelled) return MCF_ERR_CANCEL;
@@ -401,21 +442,54 @@ int mcf_get(McfEnv *e, const char *url, HC_BodyProc body, void *bref)
     return MCF_OK;
 }
 
+int mcf_get(McfEnv *e, const char *url, HC_BodyProc body, void *bref)
+{
+    return Get1(e, url, body, bref, mcp_current()->msg_bad_answer, NULL);
+}
+
+/* (0.7a) one provider request: a canned body (no network) or a GET */
+static int GetReq(McfEnv *e, const McProvider *P, const McReq *r,
+                  HC_BodyProc body, void *bref)
+{
+    if (r->canned != NULL)
+    {
+        L(e, "GET %.400s (canned)\n", r->url);
+        if (body(bref, (const unsigned char *)r->canned,
+                 (unsigned long)r->cannedLen) != 0)
+        {
+            Copy(e->message, P->msg_bad_answer, sizeof e->message);
+            return MCF_ERR_FORMAT;
+        }
+        return MCF_OK;
+    }
+    return Get1(e, r->url, body, bref, P->msg_bad_answer,
+                (r->body != NULL || r->headers != NULL || r->ua != NULL)
+                ? r : NULL);
+}
+
+/* (0.7a) the provider of the running request feeds its own parser */
+static const McProvider *gFeedP;
+
 static int FeedS(void *c, const unsigned char *b, unsigned long n)
 {
-    return mc_search_feed((McSearch *)c, (const char *)b, (long)n) != 0;
+    return gFeedP->search_feed((McSearch *)c, (const char *)b, (long)n) != 0;
 }
 
 static int FeedM(void *c, const unsigned char *b, unsigned long n)
 {
-    return mc_meta_feed((McMeta *)c, (const char *)b, (long)n) != 0;
+    return gFeedP->item_feed((McMeta *)c, (const char *)b, (long)n) != 0;
+}
+
+static int FeedR(void *c, const unsigned char *b, unsigned long n)
+{
+    return gFeedP->resolve_feed((McMeta *)c, (const char *)b, (long)n) != 0;
 }
 
 /* hit count, or -1 (e->message says why) */
 int mcf_search(McfEnv *e, const char *terms, int page, McSearch *s)
 {
-    char url[MC_URLMAX];
-    char q[700];
+    static McReq rq;                    /* (0.7a) url + q, as 0.6.1's */
+    const McProvider *P = mcp_current();
     int  r, n, scope;
 
     e->message[0] = 0;
@@ -424,29 +498,31 @@ int mcf_search(McfEnv *e, const char *terms, int page, McSearch *s)
     scope = (page <= 1) ? MC_SCOPE_TITLE : e->search_scope;
     for (;;)
     {
-        if (mc_search_url2(terms, scope, page, url, (long)sizeof url) != 0
-            || mc_search_query(terms, scope, q, (long)sizeof q) != 0)
+        memset(&rq, 0, sizeof rq);                      /* (0.7c) */
+        if (P->search_req(P, terms, scope, page, &rq) != 0)
         {
             Copy(e->message, "Type a word or two to search for (e.g. "
                  "popeye).", sizeof e->message);
             return -1;
         }
-        L(e, "SEARCH q=%s page=%d\n", q, page);
-        mc_search_begin(s);
-        r = mcf_get(e, url, FeedS, s);
+        L(e, "SEARCH q=%s page=%d\n", rq.logq, page);
+        P->search_begin(s);
+        s->prov = P->id;
+        gFeedP = P;
+        r = GetReq(e, P, &rq, FeedS, s);
         if (r != MCF_OK)
         {
             if (r != MCF_ERR_FORMAT) mcf_explain(e, r);
             return -1;
         }
-        n = mc_search_end(s);
+        n = P->search_end(s);
         if (n < 0)
         {
-            Copy(e->message, "archive.org sent something that is not a "
-                 "search result.", sizeof e->message);
+            Copy(e->message, P->msg_bad_search, sizeof e->message);
             return n;
         }
-        if (n == 0 && page <= 1 && scope == MC_SCOPE_TITLE)
+        if (n == 0 && page <= 1 && scope == MC_SCOPE_TITLE
+            && (P->flags & MCP_F_SCOPES) != 0)
         {
             L(e, "No title has all these words; searching every field.\n");
             scope = MC_SCOPE_ANY;
@@ -459,20 +535,40 @@ int mcf_search(McfEnv *e, const char *terms, int page, McSearch *s)
     }
 }
 
+void mcf_hit_line(char *out, long cap, int n, const McHit *h)
+{
+    char len[16], t[MC_TITLEMAX + MC_AUTHMAX + 80];
+    long k;
+    if (cap <= 0) return;
+    if (h->dur_s > 0)
+        sprintf(len, "%ld:%02ld", h->dur_s / 60L, h->dur_s % 60L);
+    else strcpy(len, "-");
+    sprintf(t, "HIT %d %.64s %.200s | %.47s | %s", n, h->identifier, h->title,
+            h->author[0] ? h->author : "-", len);
+    k = (long)strlen(t);
+    if (k > cap - 1) k = cap - 1;
+    memcpy(out, t, (size_t)k);
+    out[k] = 0;
+}
+
 /* mc_meta_end's code (0, -1, -2, -3), or -10 network (explained),
    -11 stopped */
 int mcf_meta(McfEnv *e, const char *id, McMeta *m)
 {
-    char url[MC_URLMAX];
+    static McReq rq;                                       /* (0.7a) */
+    const McProvider *P = mcp_current();
     int  r;
 
-    if (mc_meta_url(id, url, (long)sizeof url) != 0) return -1;
-    mc_meta_begin(m);
-    r = mcf_get(e, url, FeedM, m);
+    static char pool[MCP_UPOOL];     /* the open item's direct URLs */
+    memset(&rq, 0, sizeof rq);                          /* (0.7c) */
+    if (P->item_req(P, id, &rq) != 0) return -1;
+    mcp_item_begin(P, m, pool, (long)sizeof pool);
+    gFeedP = P;
+    r = GetReq(e, P, &rq, FeedM, m);
     if (r == MCF_ERR_CANCEL) return -11;
     if (r == MCF_ERR_NET) { mcf_explain(e, r); return -10; }
     if (r != MCF_OK) return -1;
-    return mc_meta_end(m);
+    return P->item_end(m);
 }
 
 /* ==================================================================
@@ -552,6 +648,7 @@ int mcf_fetch_moov(McfEnv *e, const char *url, unsigned char **moov,
         q.range_at = w.pos;
         Copy(cur, tries == 0 ? url : p->final_url, sizeof cur);
         SetupReq(e, &rq, &q, cur, FetchBody);
+        if (mcf_media_ua != NULL) rq.user_agent = mcf_media_ua;   /* (M70-F3) */
         if (q.want_range)
         {
             rq.use_range = 1;
@@ -625,15 +722,23 @@ int mcf_decide(int force, const McfProbe *p, int proxy_ok)
     return proxy_ok ? MCF_MODE_PROXY : MCF_MODE_DOWNLOAD;
 }
 
-/* out must hold MC_URLMAX + 16 */
-void mcf_to_https(const char *url, char *out)
+/* out must hold MC_URLMAX + 16. (M70-F3) 0 ok; -1 = would not fit: out is
+   "" (never a silently cut URL) */
+int mcf_to_https(const char *url, char *out)
 {
-    if (strncmp(url, "http://", 7) != 0)
+    unsigned long n = (unsigned long)strlen(url);
+    int plain = strncmp(url, "http://", 7) == 0;
+    if (n + (plain ? 1UL : 0UL) + 8UL >= (unsigned long)(MC_URLMAX + 16))
+    {
+        out[0] = 0;
+        return -1;
+    }
+    if (!plain)
     {
         Copy(out, url, MC_URLMAX + 16);
-        return;
+        return 0;
     }
-    sprintf(out, "https://%.1000s", url + 7);
+    sprintf(out, "https://%s", url + 7);
     if (mcf_test_http_port != 0)
     {
         char pat[16], rest[MC_URLMAX + 16];
@@ -646,6 +751,7 @@ void mcf_to_https(const char *url, char *out)
             sprintf(at, ":%u/%s", (unsigned)mcf_test_https_port, rest);
         }
     }
+    return 0;
 }
 
 /* ==================================================================
@@ -949,6 +1055,7 @@ int mcf_download(McfEnv *e, const McfJob *j, FSSpec *out, int *reused)
     q.tail_len = (unsigned long)j->tailLen;
     q.last_pct = 0;
     SetupReq(e, &rq, &q, j->url, DlBody);
+    if (mcf_media_ua != NULL) rq.user_agent = mcf_media_ua;       /* (M70-F3) */
 
     L(e, "Downloading over https into \"%s\" as \"%s\":\n  %.400s\n",
       MCF_DL_FOLDER, fname, j->url);
@@ -1132,13 +1239,61 @@ static int Fail(McfEnv *e, const char *msg)
    0 never got as far as the moov. refusal[] gets the refusal text.
    Returns 0 played, 1 go on with the next candidate, -1 failed (Fail
    already called). */
+/* (0.7a) the provider that filled m (archive.org if none) */
+static const McProvider *MetaProv(const McMeta *m)
+{
+    const McProvider *P = mcp_by_id(m->prov);
+    return P != NULL ? P : &mc_prov_archive;
+}
+
+/* mcf_media_ua is defined in mc_provider.c (M70-F3 build fix) */
+
+/* (0.7a) the URLs to try for c: the provider's media_urls, after its
+   optional resolve request. >= 1 count, -1 none, -2 stopped */
+static int MediaUrls(McfEnv *e, const char *id, McMeta *m, const McCand *c,
+                     char urls[][MC_URLMAX])
+{
+    static McReq rq;
+    static McCand rc;
+    const McProvider *P = MetaProv(m);
+
+    memset(&rq, 0, sizeof rq);                          /* (0.7c) */
+    mcf_media_ua = mcp_media_ua(P);                     /* (M70-F3) */
+    if (P->resolve_req != NULL && P->resolve_req(P, id, m, c, &rq) == 1)
+    {
+        int r;
+        L(e, "  resolving %.200s (%s)\n", c->name, P->key);
+        rc = *c;
+        gFeedP = P;
+        r = GetReq(e, P, &rq, FeedR, m);
+        if (r == MCF_ERR_CANCEL) return -2;
+        if (r != MCF_OK || P->resolve_end(m, &rc) != 0) return -1;
+        return P->media_urls(P, id, m, &rc, urls, MC_MAXATTEMPT);
+    }
+    return P->media_urls(P, id, m, c, urls, MC_MAXATTEMPT);
+}
+
+/* (0.7c) the movie's name comes from the URL, except for signed URLs
+   (googlevideo: every one ends in "/videoplayback"): the file's name */
+static const char *NameSrc(const McMeta *m, const McCand *c, const char *url)
+{
+    static char n[MC_NAMEMAX + 8];
+    if ((MetaProv(m)->flags & MCP_F_EXPIRING) != 0 && c->name[0] != 0)
+    {   /* MovieNameFromURL takes what follows the last '/' */
+        strcpy(n, "file/");
+        strncat(n, c->name, MC_NAMEMAX - 1);
+        return n;
+    }
+    return url;
+}
+
 static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
                    char urls[][MC_URLMAX], char *refusal, int *sawHttps,
                    int *checked, int g3probe)
 {
     char           why[200], name[64];
     char           dl[MC_URLMAX + 16];
-    int            r, ui, nurl;
+    int            r, ui, nurl, retried403 = 0;
     unsigned char *moov, *out;
     long           moovLen, outLen;
     unsigned long  big;
@@ -1157,13 +1312,30 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
         *checked = -1;
         return 1;
     }
-    nurl = mc_attempt_urls(id, m, c, urls, MC_MAXATTEMPT);
+    nurl = MediaUrls(e, id, m, c, urls);              /* (0.7a) provider */
+    if (nurl == -2) return Fail(e, "Stopped.");
+    if (nurl < 0 && (MetaProv(m)->flags & MCP_F_EXPIRING) != 0)
+        return Fail(e, mcp_refusal());          /* (0.7c) re-request failed */
     for (ui = 0; ui < nurl; ui++)
     {
         r = mcf_fetch_moov(e, urls[ui], &moov, &moovLen, &probe);
         if (probe.saw_https) *sawHttps = 1;
         if (r == MCF_ERR_CANCEL) return Fail(e, "Stopped.");
         if (r == MCF_ERR_NOMEM) return Fail(e, e->message);
+        if (r == MCF_ERR_NET && e->res.http_status == 403 && !retried403
+            && (MetaProv(m)->flags & MCP_F_EXPIRING) != 0)
+        {   /* (0.7c) an expired signed URL (googlevideo): ask the site
+               for a fresh one, once */
+            L(e, "  the media URL was refused (403): asking %s again.\n",
+              MetaProv(m)->name);
+            retried403 = 1;
+            mcp_mark_stale();
+            nurl = MediaUrls(e, id, m, c, urls);
+            if (nurl == -2) return Fail(e, "Stopped.");
+            if (nurl < 0) return Fail(e, mcp_refusal());
+            ui = -1;
+            continue;
+        }
         if (r == MCF_ERR_NET && IsCertErr(e))
             return Fail(e, mcf_explain(e, r));
         if (r == MCF_ERR_NET) mcf_explain(e, r);
@@ -1199,8 +1371,12 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
             static char dref[MC_URLMAX + 80];
             unsigned long fsize = (c->size != 0 && c->size != 0xFFFFFFFFUL)
                                 ? c->size : probe.file_size;
-            mcf_to_https(urls[ui], dl);
-            e->movie_name(urls[ui], name);
+            if (mcf_to_https(urls[ui], dl) != 0)
+            {
+                e->release(moov);
+                return Fail(e, "The media address is too long.");
+            }
+            e->movie_name(NameSrc(m, c, urls[ui]), name);
             r = e->proxy_url(e->ref, dl, fsize, moov, moovLen,
                              probe.moov_end, dref, name);
             if (r == -2)
@@ -1288,7 +1464,12 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
             e->release(moov);
             return Fail(e, "Could not build the local movie header.");
         }
-        mcf_to_https(urls[ui], dl);
+        if (mcf_to_https(urls[ui], dl) != 0)
+        {
+            e->release(moov);
+            e->release(out);
+            return Fail(e, "The media address is too long.");
+        }
         {
             unsigned long keep = job.expect_size;
             memset(&job, 0, sizeof job);
@@ -1299,7 +1480,7 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
         job.moovLen = moovLen;
         job.tail = out;
         job.tailLen = outLen;
-        e->movie_name(urls[ui], name);
+        e->movie_name(NameSrc(m, c, urls[ui]), name);
         job.name = name;
         r = mcf_download(e, &job, &spec, &e->reused);
         e->release(out);
@@ -1341,13 +1522,37 @@ static void Status(McfEnv *e, const char *line)
 /* metadata of a hit -> m. 0 ok, -1 Fail()ed */
 static int OpenMeta(McfEnv *e, const McHit *hit, McMeta *m)
 {
-    int r;
+    int r, tries = 0;
     L(e, "\nItem: %.96s (%.104s)\n", hit->title, hit->identifier);
-    r = mcf_meta(e, hit->identifier, m);
+    for (;;)
+    {   /* (M70-F4) a refusal that may be temporary (YouTube SABR-only /
+           sign-in): wait 15 s, then 30 s, and ask again -- the event loop
+           keeps running, Stop ends the wait */
+        long secs;
+        unsigned long t0;
+        char line[96];
+        r = mcf_meta(e, hit->identifier, m);
+        if (r != MCP_ITEM_REFUSED || tries >= 2 || mcp_refusal_retry() <= 0) break;
+        secs = mcp_refusal_retry() * (tries == 0 ? 1L : 2L);
+        sprintf(line, "%.20s said no; retrying in %ld s...", mcp_current()->name, secs);
+        L(e, "%s\n", mcp_refusal());
+        L(e, "%s\n", line);
+        Status(e, line);
+        t0 = TickCount();
+        while (TickCount() - t0 < (unsigned long)secs * 60UL)
+            if (e->idle != NULL && e->idle(e->ref, 1) != 0)
+                return Fail(e, "Stopped.");
+        tries++;
+    }
     if (r == -11) return Fail(e, "Stopped.");
     if (r == -10) return Fail(e, e->message);
-    if (r == -2) return Fail(e, "archive.org has no item by that name.");
+    if (r == -2) return Fail(e, mcp_current()->msg_no_item);  /* (0.7a) */
     if (r == -3) return Fail(e, "This item has been withdrawn (dark).");
+    if (r == MCP_ITEM_REFUSED)                   /* (0.7c) e.g. YouTube */
+    {
+        L(e, "%s\n", mcp_refusal());
+        return Fail(e, mcp_refusal());
+    }
     if (r != 0) return Fail(e, "Could not read this item's file list.");
     return 0;
 }
@@ -1399,7 +1604,8 @@ int mcf_play_file(McfEnv *e, const char *id, McMeta *m, int fi,
     mc_file_cand(f, &c);
     /* (0.6.1) on a G3, a file over its decode budget with a lighter
        rendition of the same film (mc_g3_lighter) plays that one */
-    alt = mc_cpu_g3() ? mc_g3_lighter(m, fi, mc_cpu_mhz()) : -1;
+    alt = mc_cpu_g3() && MetaProv(m)->lighter != NULL           /* (0.7a) */
+          ? MetaProv(m)->lighter(m, fi, mc_cpu_mhz()) : -1;
     r = TryCand(e, id, m, &c, urls, refusal, &sawHttps, &checked,
                 alt >= 0);
     if (checked != 0)
@@ -1408,6 +1614,11 @@ int mcf_play_file(McfEnv *e, const char *id, McMeta *m, int fi,
         /* (0.6) the verdict's note: "may stutter" + orange dot;
            (0.6.1) G3: "too heavy" */
         f->note = checked > 0 ? mc_avc_last_note() : MC_FILE_NOTE_NONE;
+        /* (0.8) owner's decision: YouTube's itag 18 (640x360) on a G3 is
+           shown and streamed with "may stutter", never "too heavy" */
+        if (f->note == MC_FILE_NOTE_HEAVY && mc_cpu_g3()
+            && MetaProv(m)->id == MCP_ID_YOUTUBE)
+            f->note = MC_FILE_NOTE_STUTTER;
         L(e, "MARK %d %s%s\n", fi + 1, mc_file_token(f),
           f->note == MC_FILE_NOTE_HEAVY ? " note:too-heavy"
           : f->note == MC_FILE_NOTE_STUTTER ? " note:may-stutter" : "");
@@ -1489,14 +1700,29 @@ int mcf_hook_run(McfEnv *e, const McHook *h, McSearch *s, McMeta *m,
     L(e, "HOOK query=%s%s%s%s%s", h->query, h->download ? " +download" : "",
       h->insecure ? " +insecure" : "", h->confirm ? " +confirm" : "",
       h->list ? " +list" : "");
+    if (h->stay) L(e, " +stay");                              /* (0.7) */
     if (h->file > 0) L(e, " +file %d", h->file);
+    if (h->source[0] != 0) L(e, " +source %s", h->source);   /* (0.7a) */
+    if (h->sub[0] != 0) L(e, " +collection %s", h->sub);     /* (0.7d) */
     L(e, "\n");
+    if (h->sub[0] != 0 && h->source[0] == 0)
+        (void)mcp_select("collections");                    /* (0.7d) implied */
+    if (h->source[0] != 0 && mcp_select(h->source) != 0)
+        return Fail(e, "There is no such source.");
+    if (h->sub[0] != 0 && mcp_sub_select_key(mcp_current(), h->sub) != 0)
+        return Fail(e, "There is no such collection.");     /* (0.7d) */
+    if (h->stay && h->query[0] == 0 && mcp_sub_count(mcp_current()) < 1)
+    {   /* (0.7) "stay" with no words: just the source's empty window */
+        s->count = 0;
+        return 0;
+    }
     n = mcf_search(e, h->query, 1, s);
     if (n <= 0)
     {
         if (n == 0) Copy(e->message, "Nothing found.", sizeof e->message);
         return Fail(e, e->message[0] ? e->message : "Search failed.");
     }
+    if (h->stay) return 0;     /* (0.7) the app shows the list and waits */
     if (!h->list && h->file <= 0)
         return mcf_play_item(e, &s->hits[0], m, urls);   /* 0.2 way */
     if (mcf_open_item(e, &s->hits[0], m) != 0) return -1;
