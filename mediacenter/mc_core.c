@@ -282,10 +282,33 @@ static const char kLatin[] =
     "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTs"
     "aaaaaaaceeeeiiiidnooooo/ouuuuyty";
 
+static void raw_put(McJson *j, int c)
+{
+    if (j->wantRaw && j->rlen < MC_JSON_STRMAX - 1) j->raw[j->rlen++] = (char)c;
+}
+
+static void raw_code(McJson *j, unsigned long cp)
+{
+    if (!j->wantRaw) return;
+    if (cp < 0x80) raw_put(j, (int)cp);
+    else if (cp < 0x800) { raw_put(j, (int)(0xC0 | (cp >> 6))); raw_put(j, (int)(0x80 | (cp & 0x3F))); }
+    else
+    {
+        raw_put(j, (int)(0xE0 | (cp >> 12)));
+        raw_put(j, (int)(0x80 | ((cp >> 6) & 0x3F)));
+        raw_put(j, (int)(0x80 | (cp & 0x3F)));
+    }
+}
+
 static void js_put(McJson *j, int c)
 {
     if (j->slen < MC_JSON_STRMAX - 1) j->str[j->slen++] = (char)c;
     else j->truncated = 1;
+    if (j->lsink != NULL && !j->isKey)            /* (0.7c) long strings */
+    {
+        if (j->lsinkLen < j->lsinkMax - 1) j->lsink[j->lsinkLen++] = (char)c;
+        else j->lsinkLen = j->lsinkMax;
+    }
 }
 
 static void js_put_code(McJson *j, unsigned long cp)
@@ -330,7 +353,14 @@ static int js_fail(McJson *j)
 
 static int js_open(McJson *j, int c)
 {
-    if (j->depth >= MC_JSON_DEPTH) return js_fail(j);
+    if (j->depth >= ((j->deepMax > 0 && j->deepMax <= MC_JSON_DEPTH)
+                     ? j->deepMax : MC_JSON_DEPTH_STD))
+    {
+        if (!j->deepSkip) return js_fail(j);
+        j->skipN = 1;                      /* (0.7c) skip this value */
+        j->skipQ = 0;
+        return 0;
+    }
     j->kind[j->depth] = (char)(c == '{' ? 'o' : 'a');
     j->key[j->depth][0] = 0;
     j->index[j->depth] = 0;
@@ -354,9 +384,11 @@ static void js_begin_str(McJson *j, int isKey)
 {
     j->isKey = isKey;
     j->slen = 0;
+    j->rlen = 0;
     j->truncated = 0;
     j->utfNeed = 0;
     j->state = ST_STR;
+    if (j->lsink != NULL && !isKey) j->lsinkLen = 0;           /* (0.7c) */
 }
 
 static int js_is_litchar(int c)
@@ -428,10 +460,30 @@ static int js_end_str(McJson *j)
     }
     else
     {
+        if (j->lsink != NULL && j->lsinkLen < j->lsinkMax)      /* (0.7c) */
+            j->lsink[j->lsinkLen] = 0;
         js_emit(j, MC_J_STR, j->str, j->slen);
         js_value_done(j);
     }
     return 0;
+}
+
+/* (0.7c) deepSkip: one byte of a skipped too-deep container */
+static void js_skip_byte(McJson *j, int c)
+{
+    if (j->skipQ == 2) { j->skipQ = 1; return; }
+    if (j->skipQ == 1)
+    {
+        if (c == '\\') j->skipQ = 2;
+        else if (c == '"') j->skipQ = 0;
+        return;
+    }
+    if (c == '"') j->skipQ = 1;
+    else if (c == '{' || c == '[') j->skipN++;
+    else if (c == '}' || c == ']')
+    {
+        if (--j->skipN == 0) js_value_done(j);
+    }
 }
 
 static int js_byte(McJson *j, int c)
@@ -485,6 +537,7 @@ static int js_byte(McJson *j, int c)
     case ST_STR:
         if (c >= 0x80)
         {
+            raw_put(j, c);
             if ((c & 0xC0) == 0x80)             /* continuation byte */
             {
                 if (j->utfNeed > 0)
@@ -506,9 +559,10 @@ static int js_byte(McJson *j, int c)
             return 0;
         }
         if (j->utfNeed > 0) { js_put(j, '?'); j->utfNeed = 0; }
-        if (c == '"') return js_end_str(j);
+        if (c == '"') { if (j->wantRaw) j->raw[j->rlen] = 0; return js_end_str(j); }
         if (c == '\\') { j->state = ST_ESC; return 0; }
         if (c < 0x20) return js_fail(j);
+        raw_put(j, c);
         js_put(j, c);
         return 0;
 
@@ -516,8 +570,9 @@ static int js_byte(McJson *j, int c)
         j->state = ST_STR;
         switch (c)
         {
-        case '"': case '\\': case '/': js_put(j, c); return 0;
+        case '"': case '\\': case '/': raw_put(j, c); js_put(j, c); return 0;
         case 'b': case 'f': case 'n': case 'r': case 't':
+            raw_put(j, ' ');
             js_put(j, ' ');
             return 0;
         case 'u':
@@ -540,6 +595,7 @@ static int js_byte(McJson *j, int c)
             j->state = ST_STR;
             if (j->hexV >= 0xDC00 && j->hexV <= 0xDFFF) return 0; /* low half */
             if (j->hexV >= 0xD800 && j->hexV <= 0xDBFF) { js_put(j, '?'); return 0; }
+            raw_code(j, j->hexV);
             js_put_code(j, j->hexV);
             return 0;
         }
@@ -563,7 +619,9 @@ int mc_json_feed(McJson *j, const char *buf, long n)
     if (j->err) return -1;
     for (i = 0; i < n; i++)
     {
-        if (js_byte(j, (unsigned char)buf[i]) != 0) return -1;
+        if (j->skipN > 0)                                       /* (0.7c) */
+            js_skip_byte(j, (unsigned char)buf[i]);
+        else if (js_byte(j, (unsigned char)buf[i]) != 0) return -1;
         j->bytes++;
     }
     return 0;
@@ -1002,6 +1060,7 @@ void mc_file_cand(const McFile *f, McCand *c)
     c->width = f->width;
     c->height = f->height;
     c->rank = mc_format_rank(f->format);
+    c->uoff = f->uoff;                                    /* (0.7a) */
 }
 
 /* ==================================================================
@@ -1018,18 +1077,59 @@ static int mc_word_at(const char *s, const char *w)
     return !mc_isalnum((unsigned char)s[n]);
 }
 
+/* (0.7) line 1 [s, e) is a keyword line: "stay" alone, or exactly
+   "source NAME" / "collection ID" */
+static int mc_hook_kwline(const char *s, const char *e)
+{
+    const char *d;
+    int words = 0, in = 0;
+    while (e > s && (e[-1] == ' ' || e[-1] == '\t')) e--;
+    for (d = s; d < e; d++)
+    {
+        int sp = (*d == ' ' || *d == '\t');
+        if (!sp && !in) words++;
+        in = !sp;
+    }
+    if (words == 1 && e - s == 4 && mc_word_at(s, "stay")) return 1;
+    return words == 2 && (mc_word_at(s, "source") || mc_word_at(s, "collection"));
+}
+
 int mc_hook_parse(const char *text, McHook *h)
 {
     const char *p = text, *e;
     long n;
-    int  line = 0;
+    int  line = 0, qline = 0, hasq = 0;
 
     memset(h, 0, sizeof(*h));
+    /* (0.7) a "query WORDS" line anywhere: line 1 is not the words */
+    for (p = text; *p; )
+    {
+        const char *s = p;
+        while (*s == ' ' || *s == '\t') s++;
+        if (mc_word_at(s, "query")) qline = 1;
+        while (*p && *p != '\r' && *p != '\n') p++;
+        while (*p == '\r' || *p == '\n') p++;
+    }
+    p = text;
     while (*p)
     {
+        const char *s0 = p;
         e = p;
         while (*e && *e != '\r' && *e != '\n') e++;
-        if (line == 0)
+        while (s0 < e && (*s0 == ' ' || *s0 == '\t')) s0++;
+        if (s0 < e && mc_word_at(s0, "query"))
+        {   /* (0.7) "query WORDS": the rest of the line, no keywords */
+            const char *d = s0 + 5;
+            n = 0;
+            while (d < e && (*d == ' ' || *d == '\t')) d++;
+            n = (long)(e - d);
+            while (n > 0 && (d[n - 1] == ' ' || d[n - 1] == '\t')) n--;
+            if (n > (long)sizeof(h->query) - 1) n = (long)sizeof(h->query) - 1;
+            memcpy(h->query, d, (size_t)n);
+            h->query[n] = 0;
+            hasq = 1;
+        }
+        else if (line == 0 && !qline && !mc_hook_kwline(s0, e))
         {
             n = (long)(e - p);
             while (n > 0 && (*p == ' ' || *p == '\t')) { p++; n--; }
@@ -1049,6 +1149,7 @@ int mc_hook_parse(const char *text, McHook *h)
                 else if (mc_word_at(s, "insecure")) h->insecure = 1;
                 else if (mc_word_at(s, "confirm")) h->confirm = 1;
                 else if (mc_word_at(s, "list")) h->list = 1;
+                else if (mc_word_at(s, "stay")) h->stay = 1;    /* (0.7) */
                 else if (mc_word_at(s, "serve") || mc_word_at(s, "stop"))
                 {   /* (0.5s) "serve N" / "stop N" (seconds) */
                     int isStop = mc_word_at(s, "stop");
@@ -1061,6 +1162,28 @@ int mc_hook_parse(const char *text, McHook *h)
                     {
                         if (isStop) h->stop = v; else h->serve = v;
                     }
+                }
+                else if (mc_word_at(s, "source"))
+                {   /* (0.7a) "source NAME" */
+                    const char *d = s + 6;
+                    int k = 0;
+                    while (d < e && (*d == ' ' || *d == '\t')) d++;
+                    while (d < e && mc_isalnum((unsigned char)*d)
+                           && k < (int)sizeof(h->source) - 1)
+                        h->source[k++] = (char)mc_lower((unsigned char)*d++);
+                    h->source[k] = 0;
+                }
+                else if (mc_word_at(s, "collection"))
+                {   /* (0.7d) "collection ID": letters digits _ . - */
+                    const char *d = s + 10;
+                    int k = 0;
+                    while (d < e && (*d == ' ' || *d == '\t')) d++;
+                    while (d < e && (mc_isalnum((unsigned char)*d) || *d == '_'
+                                     || *d == '.' || *d == '-')
+                           && k < (int)sizeof(h->sub) - 1)
+                        h->sub[k++] = (char)mc_lower((unsigned char)*d++);
+                    h->sub[k] = 0;
+                    if (k > 0) s = d - 1;       /* the id is not a keyword */
                 }
                 else if (mc_word_at(s, "file"))
                 {
@@ -1078,7 +1201,7 @@ int mc_hook_parse(const char *text, McHook *h)
         if (*p == '\r') p++;
         if (*p == '\n') p++;
     }
-    return h->query[0] != 0;
+    return h->query[0] != 0 || h->sub[0] != 0 || hasq || h->stay;
 }
 
 /* ==================================================================
@@ -1553,6 +1676,63 @@ void mc_set_cpu(int g3, long mhz)
 {
     mc_g3 = g3 != 0;
     mc_mhz = (mhz >= 100L && mhz <= 5000L) ? mhz : 0L;
+}
+
+static int mc_smooth_on = 0;
+
+void mc_set_smooth(int on)
+{
+    mc_smooth_on = on != 0;
+}
+
+int mc_smooth(void)
+{
+    return mc_smooth_on;
+}
+
+/* (0.8) smooth-first order of the "Play the item" candidates (IA) */
+static int smooth_tier(const McCand *c)
+{
+    switch (c->rank)
+    {
+    case MC_RANK_512KB: return 0;
+    case MC_RANK_H264:  return 1;
+    case MC_RANK_MPEG4: return 2;
+    }
+    return 3;                                       /* h.264 IA, others */
+}
+
+static unsigned long smooth_area(const McCand *c)
+{
+    return (c->width > 0 && c->height > 0)
+           ? (unsigned long)c->width * (unsigned long)c->height : 0xFFFFFFFFUL;
+}
+
+/* 1 = a goes after b */
+static int smooth_after(const McCand *a, const McCand *b)
+{
+    int ta = smooth_tier(a), tb = smooth_tier(b);
+    unsigned long aa, ab;
+    if (ta != tb) return ta > tb;
+    if (ta != 1) return 0;                          /* other tiers: keep order */
+    aa = smooth_area(a);
+    ab = smooth_area(b);
+    if (aa != ab) return aa > ab;
+    return 0;
+}
+
+void mc_meta_smooth_order(McMeta *m)
+{
+    int i, j;
+    McCand v;
+    if (m == NULL) return;
+    for (i = 1; i < m->ncand; i++)
+    {
+        v = m->cand[i];
+        for (j = i - 1; j >= 0 && smooth_after(&m->cand[j], &v); j--)
+            m->cand[j + 1] = m->cand[j];
+        m->cand[j + 1] = v;
+    }
 }
 
 int mc_cpu_g3(void)

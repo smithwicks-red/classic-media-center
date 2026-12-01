@@ -42,6 +42,7 @@ int mcpo_is_open(void) { return g_open; }
 unsigned short mcpo_port(void) { return 8080; }
 McpServer *mcpo_server(void) { return gS; }
 void mcpo_set_insecure(int on) { (void)on; }
+void mcpo_set_user_agent(const char *ua) { (void)ua; }   /* (M70-F3 build fix) */
 static int g_pb_tick = 0;
 int mcpo_poll(void) { if (g_pb_tick) g_now++; return 0; }   /* (J5b) time passes in pre-buffer idle loops */
 int mcpo_active(void) { return g_active; }

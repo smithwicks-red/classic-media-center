@@ -57,6 +57,12 @@ typedef struct HC_Request {
     HC_IdleProc   idle;          /* may be NULL                          */
     void         *ref;           /* passed to both callbacks             */
     HC_RedirectProc redirect;    /* (b19) may be NULL                    */
+    /* (ID1) all default to 0 = old behaviour */
+    const char   *extra_headers; /* "Name: value\015\012" lines, appended */
+    const char   *post_data;     /* non-NULL = POST these bytes          */
+    unsigned long post_len;      /* sent with Content-Length             */
+    int           deliver_errors;/* 1 = also pass bodies of status>=300
+                                    answers (>= 400) to body  */
 } HC_Request;
 
 typedef struct HC_Result {
@@ -81,7 +87,7 @@ typedef struct HC_Result {
     unsigned long t_first_byte;  /* first response byte                  */
     unsigned long t_total;       /* whole hop                            */
     unsigned long t_all;         /* whole HC_Get, all hops               */
-    char          final_url[1024];
+    char          final_url[2048];   /* (0.7c) was 1024: googlevideo */
     char          content_type[64];
     char          content_range[64];
 } HC_Result;
@@ -91,7 +97,7 @@ const char *HC_ErrName(int err);
 const char *HC_CipherName(unsigned int suite);
 
 /* Exposed for tests: parse "http[s]://host[:port]/path". Returns HC_OK
-   or HC_ERR_URL. host must hold 256 bytes, path 1024. */
+   or HC_ERR_URL. host must hold 256 bytes, path 2048. */
 int HC_ParseURL(const char *url, int *is_https, char *host,
                 unsigned short *port, char *path);
 /* Exposed for tests: resolve a Location against the current URL into

@@ -1,0 +1,113 @@
+/*
+    mc_opts.c -- (0.8) options, prefs lines, variant notes. See mc_opts.h.
+*/
+#include <stdio.h>
+#include <string.h>
+#include "mc_variant.h"
+#include "mc_opts.h"
+
+void mo_defaults(McOpts *o, int variant_g3)
+{
+    o->depth16 = variant_g3 ? 1 : 0;
+    o->smooth = 1;
+    o->skip_never = 0;
+    o->hint_shown = 0;
+}
+
+long mo_prefs_text(const McOpts *o, int variant_g3, char *out, long outMax)
+{
+    char t[160];
+    (void)variant_g3;           /* (fix round 1) the lines no longer depend on the build */
+    t[0] = 0;
+    /* ALWAYS written, both builds, so the other build never reads a missing
+       line as "my default" and erases the user's choice */
+    strcat(t, o->depth16 ? "depth16=on\015" : "depth16=off\015");
+    strcat(t, o->smooth ? "order=smooth\015" : "order=sharp\015");
+    strcat(t, o->skip_never ? "decoder_skip=never\015" : "decoder_skip=auto\015");
+    if (o->hint_shown) strcat(t, "g4_hint=shown\015");
+    if (outMax <= 0) return 0;
+    if ((long)strlen(t) >= outMax) t[0] = 0;
+    strcpy(out, t);
+    return (long)strlen(out);
+}
+
+static int Eq(const char *a, long n, const char *b)
+{
+    return (long)strlen(b) == n && strncmp(a, b, (size_t)n) == 0;
+}
+
+static int OneLine(McOpts *o, const char *l, long n)
+{
+    const char *eq = NULL, *v;
+    long k, vn, i;
+    while (n > 0 && (l[n - 1] == ' ' || l[n - 1] == '\t')) n--;
+    while (n > 0 && (*l == ' ' || *l == '\t')) { l++; n--; }
+    for (i = 0; i < n; i++) if (l[i] == '=') { eq = l + i; break; }
+    if (eq == NULL) return 0;
+    k = (long)(eq - l);
+    v = eq + 1;
+    vn = n - k - 1;
+    if (Eq(l, k, "depth16"))
+    {
+        if (Eq(v, vn, "on")) { o->depth16 = 1; return 1; }
+        if (Eq(v, vn, "off")) { o->depth16 = 0; return 1; }
+    }
+    else if (Eq(l, k, "order"))
+    {
+        if (Eq(v, vn, "smooth")) { o->smooth = 1; return 1; }
+        if (Eq(v, vn, "sharp")) { o->smooth = 0; return 1; }
+    }
+    else if (Eq(l, k, "decoder_skip"))
+    {
+        if (Eq(v, vn, "never")) { o->skip_never = 1; return 1; }
+        if (Eq(v, vn, "auto")) { o->skip_never = 0; return 1; }
+    }
+    else if (Eq(l, k, "g4_hint"))
+    {
+        if (Eq(v, vn, "shown")) { o->hint_shown = 1; return 1; }
+    }
+    return 0;
+}
+
+int mo_prefs_apply(McOpts *o, const char *text)
+{
+    const char *p = text, *s;
+    int used = 0;
+    while (*p)
+    {
+        s = p;
+        while (*p && *p != '\015' && *p != '\012') p++;
+        used += OneLine(o, s, (long)(p - s));
+        while (*p == '\015' || *p == '\012') p++;
+    }
+    return used;
+}
+
+int mo_smooth_active(const McOpts *o, int variant_g3, int cpu_g3)
+{
+    (void)cpu_g3;               /* (fix round 1) the G4 build never reorders: 0.7b behaviour */
+    return o->smooth && variant_g3;
+}
+
+int mcv_note(int variant_g3, int cpu_g3, int has_altivec)
+{
+    if (variant_g3 && has_altivec) return MCV_NOTE_G3_ON_G4;
+    if (!variant_g3 && cpu_g3 && !has_altivec) return MCV_NOTE_G4_ON_G3;
+    return MCV_NOTE_NONE;
+}
+
+void mcv_banner(int variant_g3, int cpu_g3, int has_altivec, char *out, long outMax)
+{
+    char t[64];
+    sprintf(t, "%s %s%s", MC_VERSION, variant_g3 ? "G3" : "G4",
+            mcv_note(variant_g3, cpu_g3, has_altivec) == MCV_NOTE_G3_ON_G4
+            ? " (G3 build on a G4)" : "");
+    if (outMax <= 0) return;
+    if ((long)strlen(t) >= outMax) t[outMax - 1] = 0;
+    strcpy(out, t);
+}
+
+int mcv_altivec_from_ppcf(unsigned long ppcf)
+{
+    return (ppcf & (1UL << 4)) != 0;      /* gestaltPowerPCHasVectorInstructions */
+}

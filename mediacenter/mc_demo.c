@@ -131,8 +131,70 @@ static void files(McUi *ui)
 static const char *const kScene[MC_DEMO_SCENES] =
 {
     "1_search", "2_results", "2b_results_play_pressed", "3_files",
-    "4_download", "5_confirm", "5b_error", "6_streaming", "6b_quit_warning", "7_inactive"
+    "4_download", "5_confirm", "5b_error", "6_streaming", "6b_quit_warning", "7_inactive",
+    "8_youtube_results", "9_collections_browse", "10_nasa_results", "11_youtube_search"
 };
+
+/* (0.7) source scenes: placeholder rows (title, who, length) */
+typedef struct { const char *t, *w, *l; } DemoRow;
+static const DemoRow kYt[] =
+{
+    { "The Computer Chronicles - Macintosh (1984)", "Computer Chronicles", "28:45" },
+    { "Mac OS 9 in 2026: is it still usable?", "RetroMacCast", "17:02" },
+    { "PowerBook G3 Pismo restoration, part 1", "Vintage Apple Bench", "42:18" },
+    { "QuickTime 6 and the H.264 question", "Classic Mac Lab", "9:31" },
+    { "Apple Keynote Macworld 1999 (full)", "Apple Archive Channel", "1:52:07" },
+    { "How AirPort worked: the 1999 Wi-Fi revolution", "Old Tech Explained", "12:44" },
+    { "iMac G3 unboxing, Bondi Blue, sealed box", "Box of Bits", "21:09" },
+    { "Mac OS 9 vs Mac OS X 10.0 side by side", "Platinum & Aqua", "15:56" },
+    { "Hypercard: the software Apple forgot", "Stack Overflowed", "33:20" },
+    { "Copland: the Mac OS that never shipped", "Lost Software Museum", "25:41" },
+    { "Booting a Power Mac G4 Cube in 2026", "Cube Fan Club", "11:13" }
+};
+static const DemoRow kCc[] =
+{
+    { "Computer Chronicles - Macintosh (1984)", "", "" },
+    { "Computer Chronicles - Personal Computers (1983)", "", "" },
+    { "Computer Chronicles - Laptops (1984)", "", "" },
+    { "Computer Chronicles - Hypercard (1987)", "", "" },
+    { "Computer Chronicles - Desktop Publishing (1986)", "", "" },
+    { "Computer Chronicles - Macintosh II (1987)", "", "" },
+    { "Computer Chronicles - Computer Music (1985)", "", "" },
+    { "Computer Chronicles - The Internet (1993)", "", "" },
+    { "Computer Chronicles - Power Macintosh (1994)", "", "" },
+    { "Computer Chronicles - Mac Clones (1995)", "", "" },
+    { "Computer Chronicles - Comdex 1996", "", "" }
+};
+static const DemoRow kNasa[] =
+{
+    { "Apollo 11 Launch (as11-launch-16mm)", "KSC, 1969", "" },
+    { "Apollo 11 Mission Highlights", "JSC, 1969", "" },
+    { "One Small Step: Apollo 11 EVA", "JSC, 1969", "" },
+    { "Apollo 11 Crew Press Conference", "MSFC, 1969", "" },
+    { "Apollo 11 Splashdown and Recovery", "JSC, 1969", "" },
+    { "Saturn V First Stage Separation", "MSFC, 1969", "" },
+    { "Apollo 11 50th Anniversary Projection", "HQ, 2019", "" },
+    { "Eagle Has Landed: Lunar Module Footage", "JSC, 1969", "" },
+    { "Apollo 11 Quarantine Facility Tour", "JSC, 1969", "" },
+    { "Mission Control during the landing", "JSC, 1969", "" }
+};
+
+static void src_rows(McUi *ui, const DemoRow *r, int n, int cols)
+{
+    int i;
+    ui->screen = MC_SCR_RESULTS;
+    for (i = 0; i < n; i++)
+    {
+        cpy(ui->rows[i].text, r[i].t, sizeof ui->rows[i].text);
+        cpy(ui->rows[i].who, r[i].w, sizeof ui->rows[i].who);
+        cpy(ui->rows[i].size, r[i].l, sizeof ui->rows[i].size);
+    }
+    ui->nrows = n;
+    ui->cols = cols;
+    ui->sel = 1;
+    ui->more_avail = 1;
+    ui->focus = MC_FOC_LIST;
+}
 
 int mc_demo_scene(int k, McUi *ui)
 {
@@ -190,6 +252,41 @@ int mc_demo_scene(int k, McUi *ui)
     case 9:
         results(ui);
         ui->active = 0;
+        break;
+    case 10:                    /* (0.7) YouTube results: title | channel | m:ss */
+        cpy(ui->src_label, "YouTube", sizeof ui->src_label);
+        cpy(ui->field, "mac os 9", sizeof ui->field);
+        cpy(ui->heading, "Results for \xD2mac os 9\xD3", sizeof ui->heading);
+        cpy(ui->head_right, "1-20", sizeof ui->head_right);
+        src_rows(ui, kYt, (int)(sizeof kYt / sizeof kYt[0]), 1);
+        lcd(ui, "YouTube \xE1 360p \xE1 via local proxy",
+            "Showing 1-20. Pick one and click Play (or press Enter) to see its videos.", "", -1, 0);
+        break;
+    case 11:                    /* (0.7) Archive Collections: the 2nd pop-up, browse */
+        cpy(ui->src_label, "Archive Collections", sizeof ui->src_label);
+        cpy(ui->sub_label, "Computer Chronicles", sizeof ui->sub_label);
+        cpy(ui->placeholder, "Browse Computer Chronicles", sizeof ui->placeholder);
+        cpy(ui->heading, "Computer Chronicles", sizeof ui->heading);
+        cpy(ui->head_right, "312 items \xE1 1-25", sizeof ui->head_right);
+        src_rows(ui, kCc, (int)(sizeof kCc / sizeof kCc[0]), 0);
+        lcd(ui, "Archive Collections \xE1 Computer Chronicles",
+            "312 items, showing 1-25. Pick one and click Play to see its videos.", "", -1, 0);
+        break;
+    case 12:                    /* (0.7) NASA: center, year */
+        cpy(ui->src_label, "NASA", sizeof ui->src_label);
+        cpy(ui->field, "apollo 11", sizeof ui->field);
+        cpy(ui->heading, "Results for \xD2" "apollo 11\xD3", sizeof ui->heading);
+        cpy(ui->head_right, "188 items \xE1 1-25", sizeof ui->head_right);
+        src_rows(ui, kNasa, (int)(sizeof kNasa / sizeof kNasa[0]), 1);
+        lcd(ui, "NASA Image and Video Library \xE1 via local proxy",
+            "188 items found, showing 1-25. Pick one and click Play to see its videos.", "", -1, 0);
+        break;
+    case 13:                    /* (0.7) a new source picked: empty, its placeholder */
+        cpy(ui->src_label, "YouTube", sizeof ui->src_label);
+        cpy(ui->placeholder, "Search YouTube", sizeof ui->placeholder);
+        cpy(ui->list_hint, "Videos from YouTube", sizeof ui->list_hint);
+        lcd(ui, "YouTube \xE1 360p \xE1 via local proxy",
+            "Type a word or two and press Return.", "", -1, 0);
         break;
     }
     mc_ui_sync(ui);

@@ -22,6 +22,8 @@ enum
 {
     W_TITLE, W_CLOSE, W_SHADE /* 0.6: not drawn, not hit: metal */, W_FIELD, W_SEARCH, W_HEADING, W_LIST,
     W_LCD, W_DLFIRST, W_INSECURE, W_BACK, W_MORE, W_STOP, W_PLAY,
+    W_SOURCE /* (0.7) the source pop-up, left of the field */,
+    W_SUB    /* (0.7) the collection pop-up, heading row (right) */,
     W_COUNT
 };
 #define W_NONE (-1)                 /* the metal: drag the window      */
@@ -91,7 +93,8 @@ typedef struct
 {
     char text[100];        /* title, or the file's readable label      */
     char fmt[24];          /* files: "h.264"                           */
-    char size[16];         /* files: "298.7 MB"                        */
+    char size[16];         /* files: "298.7 MB"; (0.7) results: "m:ss" */
+    char who[48];          /* (0.7) results: channel / account / center */
     char mark[24];         /* files: "plays now?" ...                  */
     unsigned char dot;     /* MC_DOT_*                                 */
     unsigned char note;    /* MC_NOTE_*: a per-file verdict note; a
@@ -129,6 +132,12 @@ typedef struct
     int  progress;         /* 0..1000, -1 = no bar                     */
     int  glyph;            /* MC_GLYPH_*                               */
 
+    /* (0.7) sources. src_label "" = the 0.6 layout (no pop-up, the
+       field full width): the 0.6 demo scenes stay byte-identical */
+    char src_label[32];    /* the source pop-up's title               */
+    char sub_label[48];    /* "" = no collection pop-up               */
+    char placeholder[64];  /* grey hint in an empty field; "" = 0.6's  */
+    int  cols;             /* results rows: title | who | m:ss          */
     unsigned char flags[W_COUNT];
     McRect dirty;
 } McUi;
@@ -138,6 +147,10 @@ void mc_ui_init(McUi *ui);
    and Busy rules); marks changed widgets dirty */
 void mc_ui_sync(McUi *ui);
 const McRect *mc_ui_rect(int w);
+/* (0.7) the rect as laid out now: W_FIELD is narrower when the source
+   pop-up shows; W_SOURCE / W_SUB are empty while hidden */
+void mc_ui_wrect(const McUi *ui, int w, McRect *r);
+int  mc_ui_shown(const McUi *ui, int w);
 /* which widget is the aqua (Return) button now */
 int  mc_ui_primary(const McUi *ui);
 

@@ -38,6 +38,7 @@
 #include "https_client.h"
 #include "mc_notify.h"
 #include "mc_proxy_ot.h"
+#include "mc_provider.h"                    /* (0.7a) */
 
 #define kLoopbackIP 0x7F000001UL
 #define kLisCookie  100L
@@ -153,12 +154,16 @@ static void P_Release(void *ctx, void *p)
 
 static int P_Allow(void *ctx, const char *host)
 {
-    unsigned long n = (unsigned long)strlen(host);
     (void)ctx;
-    if (strcmp(host, "archive.org") == 0) return 1;
-    if (n > 12 && strcmp(host + n - 12, ".archive.org") == 0) return 1;
+    if (mcp_host_allowed(host)) return 1;          /* (0.7a) providers */
     if (mcpo_test_localhost && strcmp(host, "localhost") == 0) return 1;
     return 0;
+}
+
+static int P_Redirect(void *ctx, const char *from, const char *to, int tls)
+{
+    (void)ctx;
+    return mcp_redirect_allowed(from, to, tls);     /* (M70-F4) */
 }
 
 /* ------------------------------------------------------------------ */
@@ -963,6 +968,7 @@ int mcpo_open(void (*log)(void *ref, const char *line), void *ref,
     cfg.max_conns = MCPO_MAX_CONNS;
     cfg.park_ticks = MCPO_PARK_TICKS;
     cfg.allow_host = P_Allow;
+    cfg.redirect_ok = P_Redirect;
     gSrv = mcp_new(&ops, &cfg);
     if (gSrv == NULL) { Log("proxy: out of memory for the proxy core"); goto fail; }
     gPort = bport;
@@ -989,6 +995,7 @@ int mcpo_is_open(void) { return gSrv != NULL; }
 unsigned short mcpo_port(void) { return gSrv != NULL ? gPort : 0; }
 McpServer *mcpo_server(void) { return gSrv; }
 void mcpo_set_insecure(int on) { gInsecure = on; }
+void mcpo_set_user_agent(const char *ua) { mcp_set_user_agent(gSrv, ua); }   /* (M70-F3) */
 
 int mcpo_poll(void)
 {

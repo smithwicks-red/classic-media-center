@@ -1,8 +1,9 @@
 # Classic Media Center
 
-Browse the Internet Archive from a PowerPC Mac running **Mac OS 9**, and watch its
-films in **QuickTime Player 6**, including films that archive.org only serves over
-**https**.
+Search the **Internet Archive**, **YouTube**, **PeerTube**, **NASA's image and video
+library** and curated **Internet Archive collections** from a PowerPC Mac running
+**Mac OS 9**, and watch the films in **QuickTime Player 6**, including those served only
+over **https**.
 
 Classic Media Center is a small classic (non-Carbon) application written in C89 and
 built with CodeWarrior Pro 8.3. It searches archive.org, lists an item's video files,
@@ -21,10 +22,63 @@ checks whether this Mac can play each one, and hands the film to QuickTime Playe
 
 It needs the H.264 decoder for QuickTime 6 from
 [smithwicks-red/h264-classic](https://github.com/smithwicks-red/h264-classic):
-**H264 Decoder 17d + AVCDecLib** for Main/High profile (the older v15 decoder plays
-Baseline only, and Media Center tells you so).
+**H264 Classic 1.0** (H264 Decoder 1.0 + AVCDecLib) for Main/High profile; 17d also
+works. The older v15 decoder plays Baseline only, and Media Center tells you so.
 
-## Status: 0.6.1 (27 November 2026)
+## Status: 0.8 Beta (1 December 2026)
+
+### Which build do I want?
+
+| Your Mac | Download | Why |
+|---|---|---|
+| G4 (AltiVec): Power Mac G4, PowerBook G4, iBook G4, eMac, Mac mini G4 | **Media Center 0.8 G4** | Behaves like 0.7b; 640x480 plays smoothly |
+| G3: PowerBook G3, iBook G3, iMac G3, Blue & White G3 | **Media Center 0.8 G3** | Picks lighter files first and switches the screen to Thousands of colours while a film plays |
+
+Both builds run on either kind of Mac. The G3 build on a G4 says so in its log and status
+display; the G4 build on a G3 shows a one-time hint pointing at the G3 build.
+
+**New in 0.8 (both builds):**
+- **Two builds from one source tree** (`mediacenter/mc_variant.h`; each CodeWarrior
+  project gets its own `mc_target.h` from `MC08 target G3/` or `MC08 target G4/`). The
+  About box, status display and log name the build ("0.8 G3" / "0.8 G4").
+- **CPU check at launch** (Gestalt AltiVec bit).
+- **Options menu** with preferences kept in "Media Center Prefs".
+
+**G3 build:**
+- **"Thousands of colours while playing"** (on by default). When a film starts, the screen
+  drops from Millions to Thousands, which roughly halves the work of drawing each frame
+  on a G3. Millions comes back on Stop, Quit, when the film ends, or when you switch to
+  another application (QuickTime Player in front keeps Thousands). Resolution never
+  changes, and a depth you chose yourself is left alone.
+- **Smooth first:** the lightest rendition comes first (Internet Archive "512Kb MPEG4",
+  NASA `~small`/`~mobile`, PeerTube's lowest resolution). "Sharp first" in the Options
+  menu restores the original order.
+- **YouTube** (640x360, format 18) is listed and streamed with the "may stutter" mark.
+
+**Since 0.6.1 (the 0.7 work, never released on its own):**
+- **Sources:** a Source pop-up (and Source menu, Cmd-1 to Cmd-5) for the Internet
+  Archive, Internet Archive collections (Computer Chronicles, Prelinger, classic TV and
+  cartoons, feature films and more), NASA Image and Video Library, PeerTube (search
+  through SepiaSearch) and **YouTube**, which streams natively on Mac OS 9 through the
+  in-app proxy, with no helper machine.
+- Rows show title, channel/author and length; the last source and collection are
+  remembered.
+
+**Tested:** both builds on a Mac mini G4 with H264 Classic 1.0; both built and smoke-tested
+in a Mac OS 9.2.2 VM; on a PowerBook G3 (Pismo) the screen switching and smooth-first
+choice worked. The G3 "may stutter"/"too heavy" numbers are still the 0.6.1 first guesses.
+
+> **G3 testers wanted.** Our only test G3, a PowerBook G3 (Pismo), has been locking up
+> during long video playback: with this app and without it, and even with QuickTime's own
+> MPEG-4 decoder. We believe that machine is at fault (RAM or heat), but we cannot be sure
+> without other G3s. If you have a G3, please try the G3 build and report what happens,
+> good or bad: which Mac, how much RAM, Thousands or Millions, which film, and the two log
+> files (see "HOW TO USE THE LOG FILES" in the download). Reports go to this repository's
+> Issues.
+
+Build notes: `mediacenter/BUILD_NOTES_08.md` (0.7: `BUILD_NOTES_07A.md` to `07E.md`).
+
+### 0.6.1 (27 November 2026)
 
 ![Media Center 0.6.1, every screen as drawn by the app itself on Mac OS 9](docs/screenshots/mc061-screens-os9.png)
 
@@ -98,10 +152,9 @@ Known issues in 0.6.1:
 ## Requirements and settings
 
 - A PowerPC Mac with Mac OS 9.2.2, QuickTime 6.0.x, Open Transport.
-- **640x480 needs a G4** (AltiVec, through AVCDecLib). On a G3, 0.6.1 marks files by
-  their size and frame rate (320x240 should play; 480x360 may stutter; 640x480 is too
-  heavy) and prefers a lighter rendition; these limits are not yet measured on real G3
-  hardware.
+- **640x480 plays smoothly on a G4** (AltiVec, through AVCDecLib). On a 500 MHz G3,
+  320x240 plays at or near full rate and 640x480 at about 9-12 frames per second; use the
+  G3 build, which prefers lighter files and Thousands of colours.
 - **Memory (important):**
   - Media Center: Get Info > Memory, Preferred **9216 K**, Minimum **8192 K**
     (it holds up to 4 MB of the film in RAM before handing it to QuickTime).
@@ -138,6 +191,8 @@ resumes the upstream from that offset. Details: `mediacenter/BUILD_NOTES_05T.md`
 | `tls18/` | `https_client` (HTTP/1.1 over macTLS or plain Open Transport, incl. `HC_Stream`), the macTLS + BearSSL tree, `HTTPSGet` test app, and the host rig that runs the whole app on Linux against local https servers |
 | `font/` | MC Garamond: the bundled heading font (`MC Garamond.rsrc`, `MC Garamond.r` for Rez, the TrueType file), `OFL.txt`, `FONTLOG.txt` |
 | `docs/screenshots/` | Screens drawn by the app on Mac OS 9 |
+| `MC08 target G3/`, `MC08 target G4/` | One `mc_target.h` each: which build a CodeWarrior project makes |
+| `tools/depthswitch/` | Depth Switch: a tiny test app that sets the screen to Thousands or Millions and logs it |
 | `guest/` | AppleScript/shell helpers used to send sources into a Mac OS 9 VM and build them |
 
 ## Building
@@ -148,7 +203,9 @@ project folder with `tls18/mactls/` beside them, and add `font/MC Garamond.rsrc`
 (file type `rsrc`) or `font/MC Garamond.r` to the project so the font's `FOND`/`sfnt`
 resources (id 279) end up in the application; libraries: InterfaceLib, MSL C (PPC),
 OpenTransportLib, OpenTptInternetLib, OpenTransportAppPPC.o, OpenTptInetPPC.o,
-QuickTimeLib. Set the partition to 9216 K preferred / 8192 K minimum. The 0.6 steps are
+QuickTimeLib. Set the partition to 9216 K preferred / 8192 K minimum. For 0.8, make one
+project per build and give each its own `mc_target.h` (see `mediacenter/BUILD_NOTES_08.md`;
+`mc_depth_mac.c` needs `#include <Palettes.h>` with Universal Interfaces 3.4). The 0.6 steps are
 in `mediacenter/BUILD_NOTES_06.md` (0.6.1 changes: `BUILD_NOTES_061.md`), the history in `mediacenter/BUILD_NOTES*.md`.
 Tip: close every other project in CodeWarrior before a scripted Make; it acts on the
 front project, and it tracks files by alias, so a stale copy elsewhere can be picked up.
@@ -163,6 +220,7 @@ sh tls18/host/run_mc05_tests.sh CLIPDIR           # whole app end to end (needs 
 sh mediacenter/test06/run_ui_test.sh              # 0.6 UI controller (x86 + qemu-ppc)
 sh mediacenter/test06/run_proof.sh                # skin painter: key map, renders, big-endian check
 sh run_all_06.sh CLIPDIR OLD_MEDIACENTER_C        # everything above plus the Toolbox syntax gate
+MC_VARIANT_G3=0 sh run_all_08.sh CLIPDIR OLD_MEDIACENTER_C   # 0.7 sources + 0.8 (repeat with MC_VARIANT_G3=1)
 ```
 
 ## AI use notice

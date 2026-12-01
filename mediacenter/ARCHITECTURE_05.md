@@ -55,7 +55,7 @@ typedef struct McRun {
 int mc_ui_runs(const McUi *ui, const McRect *clip, McRun *out, int max);
 ```
 Mac: role -> font number found once at start (`GetFNum`: "MC Garamond" (bundled, see 12), then "Apple Garamond", "Garamond",
-"Palatino", "New York" as fallbacks for HEAD/TITLE; Geneva for SMALL/LCD; Charcoal(system font) for UI/UIBOLD),
+"Palatino", "New York" as fallbacks for HEAD/TITLE; Geneva for SMALL/LCD; (0.6.1) Geneva for UI (rows, field, hint, checkboxes), Charcoal PLAIN for MC_F_BTN button labels (no synthetic bold); UIBOLD unused; 0.6 used Charcoal for all of UI),
 `TextFont/TextSize/TextFace`, `RGBForeColor`, `TruncText`, `MoveTo`, `DrawText`, with the GWorld as port.
 Host: the same list as TSV -> PIL.
 

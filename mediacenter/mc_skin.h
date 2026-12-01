@@ -67,6 +67,8 @@ void mc_skin_selection(McCanvas *cv, const McRect *row, int active);
 void mc_skin_scroller(McCanvas *cv, const McRect *r, long total,
                       long visible, long top, int enabled);
 void mc_skin_lcd(McCanvas *cv, const McRect *r);
+/* (0.7) Aqua pop-up button: white gel, aqua cap with the double arrow */
+void mc_skin_popup(McCanvas *cv, const McRect *r, int state);
 void mc_skin_progress(McCanvas *cv, const McRect *r, int permille);
 void mc_skin_checkbox(McCanvas *cv, const McRect *box, int checked,
                       int state);

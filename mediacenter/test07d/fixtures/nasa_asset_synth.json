@@ -1,0 +1,47 @@
+{
+ "collection": {
+  "version": "1.0",
+  "href": "http://images-api.nasa.gov/asset/Apollo_11_Highlights",
+  "items": [
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights~orig.mp4"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights~large.mp4"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights~medium.mp4"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights~small.mp4"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights~mobile.mp4"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights.mov"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights.srt"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights.vtt"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights~thumb.jpg"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights~small_thumb_00001.jpg"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/metadata.json"
+   },
+   {
+    "href": "http://evil.example.com/Apollo_11_Highlights~medium.mp4"
+   },
+   {
+    "href": "http://images-assets.nasa.gov/video/Apollo_11_Highlights/Apollo_11_Highlights~medium.mp4"
+   }
+  ]
+ }
+}

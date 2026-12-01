@@ -1338,7 +1338,7 @@ static void start_upstream(McpServer *s, McpConn *c)
         return;
     }
     w = c->ureq;
-    w += sprintf(w, "GET %.1000s HTTP/1.1" CRLF "Host: %.255s", path, host);
+    w += sprintf(w, "GET %s HTTP/1.1" CRLF "Host: %.255s", path, host);   /* (M70-F6) was %.1000s: cut the 1.1 KB googlevideo URL -> 403; length guarded above */
     if ((tls && port != 443) || (!tls && port != 80))
         w += sprintf(w, ":%u", (unsigned)port);
     w += sprintf(w, CRLF "User-Agent: %.100s" CRLF "Accept: */*" CRLF
@@ -1431,6 +1431,25 @@ static void upstream_head(McpServer *s, McpConn *c, unsigned long end)
         if (++c->hops > s->cfg.max_redirects) { up_fail(s, c, 502, "too many redirects"); return; }
         if (mcp_url_resolve(c->url, r->location, next, sizeof next) != 0)
         { up_fail(s, c, 502, "bad Location"); return; }
+        if (s->cfg.redirect_ok != NULL)
+        {
+            char fh[256], nh[256], pth[MCP_UHDR_CAP];
+            int ft, nt;
+            unsigned short fp, np;
+            if (mcp_url_split(c->url, &ft, fh, sizeof fh, &fp, pth, sizeof pth) != 0
+                || mcp_url_split(next, &nt, nh, sizeof nh, &np, pth, sizeof pth) != 0
+                || !s->cfg.redirect_ok(s->ops.ctx, fh, nh, nt))
+            {
+                if (LOGGING(s))
+                {
+                    sprintf(s->lb, "proxy #%lu: upstream %d -> redirect refused "
+                            "(host not allowed for this item)", c->serial, st);
+                    say(s, s->lb);
+                }
+                up_fail(s, c, 502, "redirect refused");
+                return;
+            }
+        }
         s->ops.up_close(c->up);
         c->up = NULL;
         s->st.redirects++;
@@ -1463,6 +1482,12 @@ static void upstream_head(McpServer *s, McpConn *c, unsigned long end)
         }
         if (c->head_built) { resume(s, c, "upstream error status"); return; }
         sprintf(why, "upstream %d", st);
+        if (LOGGING(s))
+        {
+            sprintf(s->lb, "proxy #%lu: upstream answered HTTP %d for %.200s",
+                    c->serial, st, c->url);
+            say(s, s->lb);
+        }
         c->why = (st == 404 || st == 410) ? "upstream 404" : "upstream error";
         (void)why;
         send_error(s, c, (st == 404 || st == 410) ? 404 : 502, MCP_UNKNOWN);
@@ -1839,6 +1864,13 @@ static long conn_step(McpServer *s, McpConn *c)
 /* ================================================================== */
 /* public                                                             */
 /* ================================================================== */
+
+/* (M70-F3) per-session upstream User-Agent (NULL = the default); the
+   string must outlive the server */
+void mcp_set_user_agent(McpServer *s, const char *ua)
+{
+    if (s != NULL) s->cfg.user_agent = ua != NULL ? ua : "MediaCenter/0.5";
+}
 
 McpServer *mcp_new(const McpOps *ops, const McpConfig *cfg)
 {

@@ -47,6 +47,11 @@
                                   StillDown                             */
 #define MCU_CLICK_THUMB  6     /* thumb: mcu_thumb_begin, then
                                   mcu_thumb_move while StillDown        */
+#define MCU_CLICK_POPUP  7     /* (0.7) W_SOURCE / W_SUB: the shell shows
+                                  the menu (PopUpMenuSelect, items =
+                                  mcu_popup_count/name, mark on
+                                  mcu_popup_current) under mc_ui_rect(w),
+                                  then mcu_popup_done(w, item or -1)    */
 
 /* what the LCD shows (derived from the status lines) */
 #define MCU_LCD_PLAIN    0
@@ -72,7 +77,16 @@ typedef struct McUiCb
     void (*te_focus)(void *ref, int on);  /* TEActivate / TEDeactivate   */
     void (*flash)(void *ref, int w);      /* show w pressed briefly      */
     void (*options)(void *ref);           /* a checkbox changed          */
+    /* (0.7) the user picked source src (sub = -1) or, of the current
+       source, collection sub (src = -1). The app selects the provider
+       (mcp_select / mcp_sub_select), calls mcu_set_subs for a new
+       source, and saves the prefs. NULL = only the window changes. */
+    void (*source)(void *ref, int src, int sub);
 } McUiCb;
+
+/* (0.7) the sources in the pop-up / Source menu (Cmd-1..Cmd-9) */
+#define MCU_SRC_MAX 9
+#define MCU_SUB_MAX 16
 
 typedef struct McCtl
 {
@@ -88,6 +102,15 @@ typedef struct McCtl
     unsigned long now;         /* last mcu_idle tick                    */
     int    thumb_y0, thumb_top0;
     int    page;               /* results page shown                    */
+    /* (0.7) sources: key ("youtube") + name ("YouTube") per pop-up item */
+    int    nsrc, src;          /* src -1 = none set (0.6 layout)        */
+    char   src_key[MCU_SRC_MAX][16];
+    char   src_name[MCU_SRC_MAX][32];
+    int    nsub, sub;          /* collections of the current source     */
+    char   sub_name[MCU_SUB_MAX][48];
+    char   src_tag[64];        /* streaming LCD headline, "" = 0.6's    */
+    char   hint[48];           /* (0.8) "Thousands of colours while playing"
+                                  on the streaming LCD's detail, "" = none */
 } McCtl;
 
 void mcu_init(McCtl *c, const McUiCb *cb);
@@ -128,6 +151,9 @@ void mcu_status(McCtl *c, const char *line);
 /* log line -> LCD detail (not "proxy:" lines; they only reveal the
    upstream host) */
 void mcu_detail(McCtl *c, const char *line);
+/* (0.8) a short hint appended to the streaming LCD's detail line while it
+   is set ("" clears it). Nothing changes while it is "" (0.7b look). */
+void mcu_set_hint(McCtl *c, const char *text);
 /* McfEnv.progress: bytes done/total, ticks since the transfer began */
 void mcu_progress(McCtl *c, unsigned long done, unsigned long total,
                   unsigned long ticks);
@@ -140,6 +166,34 @@ void mcu_show_files(McCtl *c, const McMeta *m, const char *title, int sel);
 void mcu_update_file(McCtl *c, const McMeta *m, int i);
 /* the selected row, -1 = none */
 int  mcu_selected(const McCtl *c);
+
+/* ---- (0.7) sources ---- */
+/* the shell lists the registry (non-TEST providers, in order) */
+void mcu_clear_sources(McCtl *c);
+int  mcu_add_source(McCtl *c, const char *key, const char *name); /* index or -1 */
+/* show source i as current (no callback: launch / prefs / hook) and
+   its collections (names[0..n-1], current cur; n <= 1 = no 2nd pop-up) */
+void mcu_set_source(McCtl *c, int i);
+void mcu_set_subs(McCtl *c, int n, const char *const *names, int cur);
+/* the user's pick (pop-up, Source menu, Cmd-digit): cb.source, then the
+   window: results cleared, placeholder + LCD for the new source.
+   1 = changed, 0 = same / refused (busy, bad index) */
+int  mcu_pick_source(McCtl *c, int i);
+int  mcu_pick_sub(McCtl *c, int i);
+/* pop-up contents for the shell (w = W_SOURCE / W_SUB) */
+int  mcu_popup_count(const McCtl *c, int w);
+const char *mcu_popup_name(const McCtl *c, int w, int i);
+int  mcu_popup_current(const McCtl *c, int w);
+int  mcu_popup_done(McCtl *c, int w, int item);   /* item -1 = none */
+/* index of key, -1 none (prefs "source=" line -> pop-up) */
+int  mcu_source_index(const McCtl *c, const char *key);
+/* the grey hint / LCD lines for a source (key, its name, collection) */
+void mcu_source_placeholder(const char *key, const char *name,
+                            const char *sub, char *out, long outMax);
+void mcu_source_lcd(const char *key, const char *name, const char *sub,
+                    char *head, long headMax, char *detail, long detailMax);
+/* "m:ss" / "h:mm:ss", "" for 0 */
+void mcu_fmt_len(long s, char *out);
 
 /* MC_DOT_* of an McFile (state, hint) */
 int  mcu_file_dot(const McFile *f);

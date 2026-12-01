@@ -11,7 +11,7 @@
 
 #include "mc_layout.h"
 
-#define MC_DEMO_SCENES   10   /* N = 0..9                              */
+#define MC_DEMO_SCENES   14   /* N = 0..9 (0.6), 10..13 (0.7 sources)   */
 #define MC_DEMO_FONTTEST 50   /* N = 50: the U2 font test              */
 #define MC_DEMO_LIVE     99   /* N = 99: the live window (shell only)  */
 

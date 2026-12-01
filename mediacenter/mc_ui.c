@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "mc_ui.h"
+#include "mc_provider.h"                       /* (0.7c) */
 
 static void cpy(char *d, const char *s, size_t n)
 {
@@ -113,6 +114,8 @@ void mcu_init(McCtl *c, const McUiCb *cb)
     c->ui.draw_field_text = 0;   /* TextEdit draws the field's text */
     c->te_on = 0;
     c->page = 1;
+    c->src = -1;                 /* (0.7) no sources: the 0.6 layout */
+    c->sub = -1;
     cpy(c->ui.list_hint, "Films from the Internet Archive", sizeof c->ui.list_hint);
     sync(c);
 }
@@ -196,6 +199,13 @@ int mcu_key(McCtl *c, int ch, int mods)
     if (cmd && (ch == 'q' || ch == 'Q'))
         return mcu_quit(c) ? MC_ACT_QUIT : MC_ACT_NONE;
     end_warning(c);
+    if (cmd && ch >= '1' && ch <= '9' && c->nsrc > 0)
+    {   /* (0.7) Cmd-1..Cmd-9: the Source menu's keys */
+        int i = ch - '1';
+        if (i < c->nsrc && !c->ui.busy && !c->ui.serving) (void)mcu_pick_source(c, i);
+        sync(c);
+        return MC_ACT_MOVED;
+    }
     act = mc_ui_key(&c->ui, ch, mods);
     sync(c);
     if (act == MC_ACT_TYPE)
@@ -236,6 +246,12 @@ int mcu_click(McCtl *c, int x, int y, int mods, int dbl, int *w, int *part)
         set_focus(c, MC_FOC_FIELD);
         sync(c);
         return MCU_CLICK_FIELD;
+    case W_SOURCE: case W_SUB:              /* (0.7) */
+        if (ui->busy || ui->serving)        /* (F5) no source change while streaming */
+        { sync(c); return MCU_CLICK_NONE; }
+        ui->pressed = hit;
+        sync(c);
+        return MCU_CLICK_POPUP;
     case W_LIST:
         if (*part == MC_PART_THUMB) return MCU_CLICK_THUMB;
         if (*part != MC_PART_ROW) return MCU_CLICK_SCROLL;
@@ -486,7 +502,10 @@ void mcu_status(McCtl *c, const char *line)
         p = line + 10;
         pct = num(&p);
         if (pct > 100) pct = 100;
-        sprintf(h, "Streaming via secure proxy \xE1 buffering %lu%%", pct);
+        if (c->src_tag[0])                                   /* (0.7) */
+            sprintf(h, "%.40s \xE1 buffering %lu%%", c->src_tag, pct);
+        else
+            sprintf(h, "Streaming via secure proxy \xE1 buffering %lu%%", pct);
         host_tail(c, d, sizeof d, "QuickTime Player opens it at 100%");
         lcd_set(c, h, d, "", (int)(pct * 10UL), MC_GLYPH_BUSY);
         c->lcd_mode = MCU_LCD_BUFFER;
@@ -511,7 +530,13 @@ void mcu_status(McCtl *c, const char *line)
             else
                 cpy(d, rest, sizeof d);
         }
-        lcd_set(c, "Streaming to QuickTime Player.", d, r, -1, MC_GLYPH_BUSY);
+        if (c->hint[0] && strlen(d) + strlen(c->hint) + 4 < sizeof d)   /* (0.8) */
+        {
+            strcat(d, " \xE1 ");
+            strcat(d, c->hint);
+        }
+        lcd_set(c, c->src_tag[0] ? c->src_tag : "Streaming to QuickTime Player.",
+                d, r, -1, MC_GLYPH_BUSY);                   /* (0.7) */
         c->lcd_mode = MCU_LCD_STREAM;
     }
     else if (prefix(line, "Downloading: ") && c->lcd_mode == MCU_LCD_DOWNLOAD)
@@ -542,6 +567,19 @@ static int is_log_only(const char *line)
     for (i = 0; kLogOnly[i] != NULL; i++)
         if (prefix(line, kLogOnly[i])) return 1;
     return 0;
+}
+
+void mcu_set_hint(McCtl *c, const char *text)
+{
+    int sw;
+    cpy(c->hint, text, sizeof c->hint);
+    if (c->hint[0] && c->lcd_mode == MCU_LCD_PLAIN)
+    {
+        sw = swap_in(c);
+        cpy(c->ui.lcd_detail, c->hint, sizeof c->ui.lcd_detail);
+        mc_ui_dirty(&c->ui, W_LCD);
+        swap_out(c, sw);
+    }
 }
 
 void mcu_detail(McCtl *c, const char *line)
@@ -624,14 +662,30 @@ void mcu_show_results(McCtl *c, const McSearch *s, const char *terms,
     if (n > MC_UI_MAXROWS) n = MC_UI_MAXROWS;
     clear_rows(ui);
     ui->screen = MC_SCR_RESULTS;
+    ui->cols = 0;
     for (i = 0; i < n; i++)
+    {
         cpy(ui->rows[i].text, s->hits[i].title[0] ? s->hits[i].title
                                                  : s->hits[i].identifier,
             sizeof ui->rows[i].text);
+        /* (0.7) channel / account / center and length; archive.org
+           rows stay as 0.6 (one column) */
+        if (s->prov != MCP_ID_ARCHIVE && s->prov != MCP_ID_COLLECTIONS)
+        {
+            cpy(ui->rows[i].who, s->hits[i].author, sizeof ui->rows[i].who);
+            mcu_fmt_len(s->hits[i].dur_s, ui->rows[i].size);
+            if (ui->rows[i].who[0] || ui->rows[i].size[0]) ui->cols = 1;
+        }
+    }
     ui->nrows = n;
     ui->more_avail = (s->count == MC_MAXHITS);
+    if (s->prov == MCP_ID_YOUTUBE && s->more > 0 && s->count > 0)
+        ui->more_avail = 1;      /* (0.7c) YouTube pages hold ~20 hits */
     c->page = page;
-    sprintf(ui->heading, "Results for \xD2%.70s\xD3", terms);
+    if (terms[0] == 0 && c->nsub > 1 && c->sub >= 0)
+        sprintf(ui->heading, "%.90s", c->sub_name[c->sub]);   /* (0.7) browse */
+    else
+        sprintf(ui->heading, "Results for \xD2%.70s\xD3", terms);
     first = (page - 1) * MC_MAXHITS + 1;
     if (s->numFound >= 0)
         sprintf(ui->head_right, "%ld items \xE1 %d-%d", s->numFound, first, first + n - 1);
@@ -694,4 +748,197 @@ int mcu_selected(const McCtl *c)
 {
     if (c->ui.sel < 0 || c->ui.sel >= c->ui.nrows) return -1;
     return c->ui.sel;
+}
+
+/* ==================================================================
+   (0.7) sources: the pop-ups, the Source menu, Cmd-1..Cmd-9
+   ================================================================== */
+void mcu_fmt_len(long s, char *out)
+{
+    out[0] = 0;
+    if (s <= 0) return;
+    if (s >= 360000L) s = 359999L;
+    if (s >= 3600L) sprintf(out, "%ld:%02ld:%02ld", s / 3600L, (s / 60L) % 60L, s % 60L);
+    else sprintf(out, "%ld:%02ld", s / 60L, s % 60L);
+}
+
+static int keyis(const char *key, const char *k) { return key != NULL && strcmp(key, k) == 0; }
+
+void mcu_source_placeholder(const char *key, const char *name,
+                            const char *sub, char *out, long outMax)
+{
+    char t[160];
+    if (keyis(key, "archive")) cpy(t, "Search the Internet Archive for films", sizeof t);
+    else if (keyis(key, "youtube")) cpy(t, "Search YouTube", sizeof t);
+    else if (keyis(key, "peertube")) cpy(t, "Search PeerTube videos", sizeof t);
+    else if (keyis(key, "nasa")) cpy(t, "Search NASA videos", sizeof t);
+    else if (keyis(key, "collections") && sub != NULL && sub[0])
+        sprintf(t, "Browse %.100s", sub);
+    else sprintf(t, "Search %.100s", name != NULL ? name : "");
+    cpy(out, t, (size_t)outMax);
+}
+
+void mcu_source_lcd(const char *key, const char *name, const char *sub,
+                    char *head, long headMax, char *detail, long detailMax)
+{
+    char h[160];
+    const char *d = "Type a word or two and press Return.";
+    if (keyis(key, "archive")) cpy(h, "Internet Archive \xE1 films \xE1 via secure proxy", sizeof h);
+    else if (keyis(key, "youtube")) cpy(h, "YouTube \xE1 360p \xE1 via local proxy", sizeof h);
+    else if (keyis(key, "peertube")) cpy(h, "PeerTube \xE1 SepiaSearch \xE1 via local proxy", sizeof h);
+    else if (keyis(key, "nasa")) cpy(h, "NASA Image and Video Library \xE1 via local proxy", sizeof h);
+    else if (keyis(key, "collections"))
+    {
+        sprintf(h, "Archive Collections \xE1 %.60s", sub != NULL && sub[0] ? sub : "pick a collection");
+        d = "Press Return to browse, or type words to search the collection.";
+    }
+    else sprintf(h, "%.60s", name != NULL ? name : "");
+    cpy(head, h, (size_t)headMax);
+    cpy(detail, d, (size_t)detailMax);
+}
+
+/* the streaming headline per source ("" = 0.6's for archive.org) */
+static void source_tag(McCtl *c)
+{
+    const char *k = c->src >= 0 ? c->src_key[c->src] : "";
+    c->src_tag[0] = 0;
+    if (keyis(k, "youtube")) cpy(c->src_tag, "YouTube \xE1 360p \xE1 via local proxy", sizeof c->src_tag);
+    else if (keyis(k, "peertube")) cpy(c->src_tag, "PeerTube \xE1 via local proxy", sizeof c->src_tag);
+    else if (keyis(k, "nasa")) cpy(c->src_tag, "NASA \xE1 via local proxy", sizeof c->src_tag);
+    else if (keyis(k, "collections")) cpy(c->src_tag, "Archive Collections \xE1 via secure proxy", sizeof c->src_tag);
+}
+
+/* the empty list's hint for the current source */
+static void source_hint(McCtl *c, char *out, size_t n)
+{
+    const char *k = c->src >= 0 ? c->src_key[c->src] : "";
+    char t[120];
+    if (keyis(k, "archive") || c->src < 0) cpy(t, "Films from the Internet Archive", sizeof t);
+    else if (c->nsub > 1 && c->sub >= 0) sprintf(t, "%.90s", c->sub_name[c->sub]);
+    else sprintf(t, "Videos from %.40s", c->src_name[c->src]);
+    cpy(out, t, n);
+}
+
+/* labels, placeholder, LCD of the current source */
+static void source_show(McCtl *c, int lcd)
+{
+    McUi *ui = &c->ui;
+    const char *key = c->src >= 0 ? c->src_key[c->src] : "";
+    const char *sub = (c->nsub > 1 && c->sub >= 0) ? c->sub_name[c->sub] : "";
+    char h[160], d[200];
+    if (c->src < 0) return;
+    cpy(ui->src_label, c->src_name[c->src], sizeof ui->src_label);
+    cpy(ui->sub_label, sub, sizeof ui->sub_label);
+    mcu_source_placeholder(key, c->src_name[c->src], sub, ui->placeholder, (long)sizeof ui->placeholder);
+    source_tag(c);
+    if (lcd)
+    {
+        mcu_source_lcd(key, c->src_name[c->src], sub, h, (long)sizeof h, d, (long)sizeof d);
+        lcd_set(c, h, d, "", -1, MC_GLYPH_NONE);
+        c->lcd_mode = MCU_LCD_PLAIN;
+    }
+    mc_ui_dirty(ui, W_FIELD);
+    mc_ui_dirty(ui, W_SOURCE);
+    mc_ui_dirty(ui, W_HEADING);
+    sync(c);
+}
+
+void mcu_clear_sources(McCtl *c)
+{
+    c->nsrc = 0; c->src = -1; c->nsub = 0; c->sub = -1;
+    c->ui.src_label[0] = 0; c->ui.sub_label[0] = 0; c->ui.placeholder[0] = 0;
+    c->src_tag[0] = 0;
+    mc_ui_dirty_all(&c->ui);
+    sync(c);
+}
+
+int mcu_add_source(McCtl *c, const char *key, const char *name)
+{
+    if (c->nsrc >= MCU_SRC_MAX || key == NULL || name == NULL) return -1;
+    cpy(c->src_key[c->nsrc], key, sizeof c->src_key[0]);
+    cpy(c->src_name[c->nsrc], name, sizeof c->src_name[0]);
+    return c->nsrc++;
+}
+
+int mcu_source_index(const McCtl *c, const char *key)
+{
+    int i;
+    for (i = 0; i < c->nsrc; i++)
+        if (key != NULL && strcmp(c->src_key[i], key) == 0) return i;
+    return -1;
+}
+
+void mcu_set_source(McCtl *c, int i)
+{
+    if (i < 0 || i >= c->nsrc) return;
+    c->src = i;
+    if (c->ui.nrows == 0) source_hint(c, c->ui.list_hint, sizeof c->ui.list_hint);
+    source_show(c, 1);
+}
+
+void mcu_set_subs(McCtl *c, int n, const char *const *names, int cur)
+{
+    int i;
+    if (n < 0) n = 0;
+    if (n > MCU_SUB_MAX) n = MCU_SUB_MAX;
+    for (i = 0; i < n; i++) cpy(c->sub_name[i], names[i], sizeof c->sub_name[0]);
+    c->nsub = n;
+    c->sub = (cur >= 0 && cur < n) ? cur : (n > 0 ? 0 : -1);
+    if (c->ui.nrows == 0) source_hint(c, c->ui.list_hint, sizeof c->ui.list_hint);
+    source_show(c, 1);
+}
+
+int mcu_pick_source(McCtl *c, int i)
+{
+    if (c->ui.busy || c->ui.serving || i < 0 || i >= c->nsrc || i == c->src) return 0;
+    c->src = i;
+    c->nsub = 0; c->sub = -1;              /* the app's mcu_set_subs refills */
+    if (c->cb.source != NULL) c->cb.source(c->cb.ref, i, -1);
+    {
+        char h[96];
+        source_hint(c, h, sizeof h);
+        mcu_show_empty(c, h);
+    }
+    source_show(c, 1);
+    return 1;
+}
+
+int mcu_pick_sub(McCtl *c, int i)
+{
+    if (c->ui.busy || c->ui.serving || i < 0 || i >= c->nsub || i == c->sub) return 0;
+    c->sub = i;
+    if (c->cb.source != NULL) c->cb.source(c->cb.ref, -1, i);
+    {
+        char h[96];
+        source_hint(c, h, sizeof h);
+        mcu_show_empty(c, h);
+    }
+    source_show(c, 1);
+    return 1;
+}
+
+int mcu_popup_count(const McCtl *c, int w)
+{
+    return w == W_SOURCE ? c->nsrc : w == W_SUB ? (c->nsub > 1 ? c->nsub : 0) : 0;
+}
+
+const char *mcu_popup_name(const McCtl *c, int w, int i)
+{
+    if (i < 0 || i >= mcu_popup_count(c, w)) return "";
+    return w == W_SOURCE ? c->src_name[i] : c->sub_name[i];
+}
+
+int mcu_popup_current(const McCtl *c, int w)
+{
+    return w == W_SOURCE ? c->src : w == W_SUB ? c->sub : -1;
+}
+
+int mcu_popup_done(McCtl *c, int w, int item)
+{
+    int r = 0;
+    c->ui.pressed = W_NONE;
+    if (w == W_SOURCE) r = mcu_pick_source(c, item);
+    else if (w == W_SUB) r = mcu_pick_sub(c, item);
+    sync(c);
+    return r;
 }

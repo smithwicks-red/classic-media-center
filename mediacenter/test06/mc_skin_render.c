@@ -102,7 +102,8 @@ static void render_tiled(const McUi *ui, int n, unsigned char *pix)
 #define FT_INFO1 "Heading chain: MC Garamond (host: the TTF of the 'sfnt' 279)"
 #define FT_INFO2 "Host render: Hoefler Text / Palatino = DejaVu Serif Condensed stand-ins; smoothing: n/a"
 
-static const int kList[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, MC_DEMO_FONTTEST };
+static const int kList[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, MC_DEMO_FONTTEST,
+                             10, 11, 12, 13 };   /* (0.7) sources */
 #define NLIST ((int)(sizeof kList / sizeof kList[0]))
 
 static int scene_runs(const McUi *ui, int n, const McRect *all)

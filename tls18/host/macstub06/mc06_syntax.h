@@ -38,7 +38,7 @@ typedef struct { unsigned short red, green, blue; } RGBColor;
 typedef struct { Ptr baseAddr; short rowBytes; Rect bounds; short pmVersion, packType;
                  long packSize; long hRes, vRes; short pixelType, pixelSize; } PixMap, *PixMapPtr, **PixMapHandle;
 typedef struct GDevice { short gdRefNum, gdID, gdType; void *gdITable; short gdResPref;
-                 void *gdSearchProc, *gdCompProc; short gdFlags; PixMapHandle gdPMap; } GDevice, *GDPtr, **GDHandle;
+                 void *gdSearchProc, *gdCompProc; short gdFlags; PixMapHandle gdPMap; Rect gdRect; } GDevice, *GDPtr, **GDHandle;
 typedef struct TERec { Rect destRect, viewRect; short selStart, selEnd, active, caretState, teLength;
                  Handle hText; void *inPort; } TERec, *TEPtr, **TEHandle;
 typedef struct MenuInfo { short menuID; } **MenuHandle;
@@ -83,6 +83,10 @@ MenuHandle NewMenu(short id, ConstStr255Param title); void AppendMenu(MenuHandle
 void AppendResMenu(MenuHandle m, ResType t); void InsertMenu(MenuHandle m, short before);
 void DrawMenuBar(void); long MenuSelect(Point p); long MenuKey(short ch); void HiliteMenu(short id);
 void EnableItem(MenuHandle m, short i); void DisableItem(MenuHandle m, short i);
+long PopUpMenuSelect(MenuHandle m, short top, short left, short popUpItem); /* (0.7) */
+void CheckItem(MenuHandle m, short i, Boolean on); void SetMenuItemText(MenuHandle m, short i, ConstStr255Param s);
+void DeleteMenu(short id); void DisposeMenu(MenuHandle m); short CountMenuItems(MenuHandle m);
+void DeleteMenuItem(MenuHandle m, short i); void LocalToGlobal(Point *p);
 void GetMenuItemText(MenuHandle m, short i, Str255 s); short OpenDeskAcc(ConstStr255Param n);
 Boolean SystemEdit(short cmd); void SystemClick(const EventRecord *e, WindowPtr w);
 WindowPtr NewCWindow(void *st, const Rect *b, ConstStr255Param t, Boolean vis, short proc,
@@ -109,5 +113,17 @@ OSErr PBGetFCBInfoSync(FCBPBRec *pb);
 OSErr FSpGetFInfo(const FSSpec *s, FInfo *fndrInfo);
 OSErr FSpOpenDF(const FSSpec *s, SInt8 perm, short *ref); OSErr SetEOF(short ref, long n);
 OSErr FSWrite(short ref, long *n, const void *p); OSErr FSClose(short ref); OSErr FlushVol(ConstStr63Param v, short vref);
+/* ---- (0.8) screen depth (Quickdraw.h), the front process (Processes.h) ---- */
+enum { gdDevType = 0, screenDevice = 5, screenActive = 20 };
+short HasDepth(GDHandle gd, short depth, short whichFlags, short flags);
+OSErr SetDepth(GDHandle gd, short depth, short whichFlags, short flags);
+Boolean TestDeviceAttribute(GDHandle gd, short attribute);
+GDHandle GetDeviceList(void); GDHandle GetNextDevice(GDHandle curDevice);
+OSErr GetFrontProcess(ProcessSerialNumber *psn);
+OSErr GetNextProcess(ProcessSerialNumber *psn); OSErr SameProcess(const ProcessSerialNumber *a, const ProcessSerialNumber *b, Boolean *same);
+#ifndef kNoProcess
+#define kNoProcess 0
+#endif
+void InvalRect(const Rect *r);
 void InitCursor(void);
 #endif
