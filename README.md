@@ -6,16 +6,16 @@ library** and curated **Internet Archive collections** from a PowerPC Mac runnin
 over **https**.
 
 Classic Media Center is a small classic (non-Carbon) application written in C89 and
-built with CodeWarrior Pro 8.3. It searches archive.org, lists an item's video files,
+built with CodeWarrior Pro 8.3. It searches various streaming sites, lists an item's video files,
 checks whether this Mac can play each one, and hands the film to QuickTime Player:
 
 - **Plain http films stream directly**: Media Center fetches the movie's index (`moov`),
   rewrites it for QuickTime 6, and writes a small *reference movie* on the Desktop whose
-  data points at archive.org.
+  data points at the URL.
 - **https-only films stream through an in-app proxy.** QuickTime 6 cannot speak modern
   TLS, so Media Center runs a tiny HTTP server on `127.0.0.1:8080` and fetches the film
   over TLS 1.2/1.3 with **macTLS** (BearSSL). QuickTime reads plain http from Media
-  Center; Media Center reads https from archive.org.
+  Center; Media Center reads https from the URL.
 - **Download first** (a checkbox) fetches the whole film to disk instead.
 - Main/High profile films with B-frames are rewritten so that QuickTime 6, which cannot
   reorder pictures, shows every picture on time (`AVCReorder.c`).
