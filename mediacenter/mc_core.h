@@ -47,6 +47,7 @@
 #define MC_MAXATTEMPT  (1 + MC_MAXSRV)
 #define MC_MAXFILES    64     /* (0.3) the item's video file list    */
 #define MC_AUTHMAX     48     /* (0.7a) author / channel / uploader  */
+#define MC_THUMBMAX    120    /* (1.0) McHit.thumb                   */
 
 /* Largest picture we will hand to QuickTime. h264bsd itself has no
    hard cap (an SPS whose size does not fit its level only makes it
@@ -183,6 +184,9 @@ typedef struct
        empty (author "" and dur_s 0 = not known) */
     char author[MC_AUTHMAX];
     long dur_s;
+    /* (1.0) poster: PeerTube thumbnailPath/thumbnailUrl, NASA "~thumb.jpg"
+       preview link; "" = the poster URL is built from identifier */
+    char thumb[MC_THUMBMAX];
 } McHit;
 
 typedef struct
@@ -221,6 +225,7 @@ typedef struct
     int  width, height;      /* 0 if not stated */
     int  rank;
     long uoff;               /* (0.7a) = McFile.uoff (0 = none)       */
+    long dur_s;              /* (1.0) IA "length", 0 = not stated     */
 } McCand;
 
 /* (0.3) one row of an item's video file list */
@@ -256,6 +261,7 @@ typedef struct
                                  "" = unknown (the moov decides)        */
     unsigned char resolve;    /* 1 = the provider needs one more request
                                  (McProvider.resolve_req) for the URL   */
+    long dur_s;               /* (1.0) IA "length" (s); 0 = not known  */
 } McFile;
 #define MC_FILE_NOTE_NONE    0
 #define MC_FILE_NOTE_STUTTER 1  /* Main/High larger than 640x480, or
@@ -450,16 +456,32 @@ int mc_avc_last_note(void);
    - Mac mini G4 1.25 GHz (AltiVec): 640x480 High+B 15.6 ms/frame.
    A G4 or an unknown CPU keeps the 0.4b size rule only.
    ================================================================== */
-/* (0.8) RETUNE COMING (job C3): every MC_G3_* value below is UNCHANGED in
-   0.8 on purpose. They are first guesses (BUILD_NOTES_061.md); the G3
-   verdict constants wait for the Pismo numbers and are retuned in this
-   one block. 0.8 only adds the smooth-first order, the YouTube
-   "may stutter" cap and the Thousands-of-colours switch around them. */
-#define MC_G3_MBS_PER_MHZ_BASE  40L   /* Baseline: MB/s per MHz, decode only */
-#define MC_G3_MBS_PER_MHZ_MAIN  30L   /* Main/High (CABAC)                   */
-#define MC_G3_BFRAME_PCT       110L   /* B-frames: work x 1.10               */
-#define MC_G3_PLAYS_PCT         75L   /* 25% left for paint, sound, network  */
-#define MC_G3_STUTTER_PCT      125L   /* up to here: drops some frames       */
+/* (1.0) G3 RETUNE, PROVISIONAL: the real-G3 1.0 run is the release gate.
+   The verdict now predicts the PAINTED frame rate on this G3 and
+   compares it with the film's own rate:
+     decode ms/frame = MBs/frame * (B ? BFRAME_PCT/100 : 1)
+                       / (MHz * MBS_PER_MHZ_{BASE,MAIN}) * 1000   (CPU: scales with MHz)
+     paint  ms/frame = w * h * bytes/px (Thousands 2, Millions 4)
+                       / MC_G3_PAINT_BYTES_PER_MS                  (VRAM-write bound: no MHz)
+     painted fps     = 1000 / (decode + paint), at most the film's fps
+   (one CPU does both in turn, so the two limits add; the result is
+   always <= min(decode-limited fps, paint-limited fps)).
+     >= MC_G3_PLAYS_PCT % of the film's fps          plays now
+     >= MC_G3_STUTTER_PCT % or >= MC_G3_STUTTER_FPS   may stutter
+     less                                             too heavy
+   Fitted to Pismo 500 MHz, Thousands, decoder 17f RGB16 (session 28D/28E):
+   640x480 Baseline painted 12.2 fps -> 1000/12.2 - 12.7 ms paint = 69 ms
+   decode = 1200 MB / (500 * 34.6) -> BASE 35; 640x480 Main/High with B
+   9.1-9.6 fps -> 94 ms / 1.10 -> MAIN 28; paint 640x480x2 B in 12.7 ms
+   = ~48,000 bytes/ms. Old values (0.6.1-0.8): BASE 40, MAIN 30, B 110 %,
+   plays <= 75 % / stutter <= 125 % of an MB/s budget. */
+#define MC_G3_MBS_PER_MHZ_BASE  35L   /* Baseline: MB/s per MHz (whole frame cost) */
+#define MC_G3_MBS_PER_MHZ_MAIN  28L   /* Main/High (CABAC)                   */
+#define MC_G3_BFRAME_PCT       110L   /* B-frames: decode x 1.10             */
+#define MC_G3_PAINT_BYTES_PER_MS 48000L /* Pismo VRAM write, bytes per ms     */
+#define MC_G3_PLAYS_PCT         85L   /* painted >= 85 % of the film's fps   */
+#define MC_G3_STUTTER_PCT       50L   /* painted >= 50 % ...                 */
+#define MC_G3_STUTTER_FPS       12L   /* ... or >= 12 fps: may stutter       */
 #define MC_G3_FPS_UNKNOWN       30L   /* no usable mdhd/stts: assume 30 fps  */
 #define MC_G3_MHZ_UNKNOWN      400L   /* Gestalt gave no clock: slow Pismo   */
 #define MC_G3_MPEG4_W          320    /* a "512Kb MPEG4" without width/height */
@@ -492,7 +514,13 @@ int  mc_cpu_g3(void);
 long mc_cpu_mhz(void);                 /* MC_G3_MHZ_UNKNOWN if 0 on a G3 */
 /* MBs/s x 100 for w x h at fps100 (0 -> MC_G3_FPS_UNKNOWN) */
 unsigned long mc_mbs100(int w, int h, long fps100);
-/* MC_G3_*; pct (may be NULL) = need as % of the budget */
+/* MC_G3_*; pct (may be NULL) = (1.0) the predicted painted fps as % of
+   the film's fps (100 = keeps up). mc_g3_painted10 = painted fps x 10 */
+long mc_g3_painted10(long mhz, int w, int h, long fps100, int pclass, int bframes);
+/* (1.0) screen depth the G3 verdict assumes (16 = Thousands, 32 =
+   Millions); default 16 (the G3 build switches to Thousands to play) */
+void mc_set_screen_depth(int bits);
+int  mc_screen_depth(void);
 int  mc_g3_verdict(long mhz, int w, int h, long fps100, int pclass,
                    int bframes, long *pct);
 /* (0.6.1) a lighter rendition of file fi of the same film for a G3:
@@ -503,5 +531,28 @@ int  mc_g3_lighter(const McMeta *m, int fi, long mhz);
 /* (0.4) the same for an explicit level (tests) */
 int mc_avc_verdict_at(const McAvcInfo *info, int found, int level,
                       char *msg, long msgMax);
+
+/* ---------------- (1.0) durations and the details panel ---------------- */
+/* "3820", "3820.5", "63:40", "1:02:03", "00:04:55.12", "0:04:55 (approx)",
+   "64.06 s" -> seconds; -1 = not a duration */
+long mc_dur_parse(const char *s);
+/* "m:ss" or "h:mm:ss"; s <= 0 -> "" (the list then shows an en dash) */
+void mc_dur_fmt(long s, char *out);
+/* NASA metadata.json: the first of "QuickTime:Duration",
+   "Composite:Duration", "Video:Duration" that parses; -1 = none */
+long mc_dur_nasa_meta(const char *json);
+/* the panel's mark line: "plays now on this G3" (cpu_g3 = the CPU the
+   app runs on, from Gestalt; the build's CPU when unknown) */
+#define MC_MARK_NOW       0
+#define MC_MARK_NOW_GUESS 1
+#define MC_MARK_STUTTER   2
+#define MC_MARK_HEAVY     3
+#define MC_MARK_NO        4
+const char *mc_mark_word(int mark);
+void mc_mark_line(int mark, int cpu_g3, char *out, long max);
+/* "1965 \341 63:40 \341 640x480": parts that are 0 are left out */
+void mc_meta_line1(int year, long dur_s, int w, int h, char *out, long max);
+/* "H.264 High \341 376 MB" from profile_idc (0 = codec only) and bytes */
+void mc_meta_line2(const char *codec, int profile, unsigned long bytes, char *out, long max);
 
 #endif

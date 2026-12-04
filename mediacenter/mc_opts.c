@@ -12,6 +12,37 @@ void mo_defaults(McOpts *o, int variant_g3)
     o->smooth = 1;
     o->skip_never = 0;
     o->hint_shown = 0;
+    o->dl_first = 0;            /* (1.0) */
+    o->insecure = 0;
+    o->posters = 1;
+    o->dlfolder[0] = 0;
+}
+
+long mo_prefs10_text(const McOpts *o, char *out, long outMax)
+{
+    char t[400];
+    t[0] = 0;
+    strcat(t, o->dl_first ? "download_first=on\015" : "download_first=off\015");
+    strcat(t, o->insecure ? "skip_cert_checks=on\015" : "skip_cert_checks=off\015");
+    strcat(t, o->posters ? "posters=on\015" : "posters=off\015");
+    if (o->dlfolder[0] && strlen(o->dlfolder) < 255 && strchr(o->dlfolder, '\015') == NULL
+        && strchr(o->dlfolder, '\012') == NULL)
+    {
+        strcat(t, "downloads_folder=");
+        strcat(t, o->dlfolder);
+        strcat(t, "\015");
+    }
+    if (outMax <= 0) return 0;
+    if ((long)strlen(t) >= outMax) t[0] = 0;
+    strcpy(out, t);
+    return (long)strlen(out);
+}
+
+static int OnOff(const char *v, long vn, int *dst)
+{
+    if (vn == 2 && strncmp(v, "on", 2) == 0) { *dst = 1; return 1; }
+    if (vn == 3 && strncmp(v, "off", 3) == 0) { *dst = 0; return 1; }
+    return 0;
 }
 
 long mo_prefs_text(const McOpts *o, int variant_g3, char *out, long outMax)
@@ -65,6 +96,16 @@ static int OneLine(McOpts *o, const char *l, long n)
     else if (Eq(l, k, "g4_hint"))
     {
         if (Eq(v, vn, "shown")) { o->hint_shown = 1; return 1; }
+    }
+    else if (Eq(l, k, "download_first")) return OnOff(v, vn, &o->dl_first);   /* (1.0) */
+    else if (Eq(l, k, "skip_cert_checks")) return OnOff(v, vn, &o->insecure);
+    else if (Eq(l, k, "posters")) return OnOff(v, vn, &o->posters);
+    else if (Eq(l, k, "downloads_folder"))
+    {
+        if (vn <= 0 || vn >= (long)sizeof o->dlfolder) return 0;
+        memcpy(o->dlfolder, v, (size_t)vn);
+        o->dlfolder[vn] = 0;
+        return 1;
     }
     return 0;
 }

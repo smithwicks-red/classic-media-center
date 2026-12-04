@@ -805,6 +805,7 @@ static void meta_add_file(McMeta *m)
     mc_copy(f->format, c->format, MC_FMTMAX);
     f->size = c->size;
     f->width = c->width;
+    f->dur_s = c->dur_s;                            /* (1.0) */
     f->height = c->height;
     f->hint = mc_format_hint(c->format);
     f->state = MC_STATE_HINT;
@@ -881,6 +882,11 @@ static void meta_cb(void *user, const McJson *j, int kind,
             m->tmpOrig = mc_stem_key(val);            /* (0.6.1) */
         else if (strcmp(k, "size") == 0)
             m->tmp.size = mc_atoul(val);
+        else if (strcmp(k, "length") == 0)               /* (1.0) */
+        {
+            long d = mc_dur_parse(val);
+            m->tmp.dur_s = d > 0 ? d : 0;
+        }
         else if (strcmp(k, "width") == 0)
             m->tmp.width = (int)(mc_atoul(val) & 0x7FFF);
         else if (strcmp(k, "height") == 0)
@@ -1755,22 +1761,165 @@ unsigned long mc_mbs100(int w, int h, long fps100)
     return mb * (unsigned long)fps100;
 }
 
+static int gScreenDepth = 16;
+void mc_set_screen_depth(int bits) { gScreenDepth = bits > 16 ? 32 : 16; }
+int  mc_screen_depth(void) { return gScreenDepth; }
+
+/* (1.0) predicted painted fps x 10 (see MC_G3_* in mc_core.h) */
+long mc_g3_painted10(long mhz, int w, int h, long fps100, int pclass, int bframes)
+{
+    double mbf, dec, paint, fps, film;
+    if (mhz <= 0) mhz = MC_G3_MHZ_UNKNOWN;
+    film = (fps100 > 0 ? (double)fps100 : (double)MC_G3_FPS_UNKNOWN * 100.0) / 100.0;
+    if (w <= 0 || h <= 0) return (long)(film * 10.0 + 0.5);
+    mbf = (double)((w + 15) / 16) * (double)((h + 15) / 16);
+    if (bframes) mbf = mbf * (double)MC_G3_BFRAME_PCT / 100.0;
+    dec = mbf * 1000.0 / ((double)mhz * (double)(pclass == MC_PCLASS_BASE
+                                               ? MC_G3_MBS_PER_MHZ_BASE
+                                               : MC_G3_MBS_PER_MHZ_MAIN));
+    paint = (double)w * (double)h * (gScreenDepth > 16 ? 4.0 : 2.0)
+            / (double)MC_G3_PAINT_BYTES_PER_MS;
+    fps = 1000.0 / (dec + paint);
+    if (fps > film) fps = film;
+    return (long)(fps * 10.0 + 0.5);
+}
+
 int mc_g3_verdict(long mhz, int w, int h, long fps100, int pclass,
                   int bframes, long *pct)
 {
-    double need, budget, p;
+    long   p10 = mc_g3_painted10(mhz, w, h, fps100, pclass, bframes);
+    long   film100 = fps100 > 0 ? fps100 : MC_G3_FPS_UNKNOWN * 100L;
+    double p = (double)p10 * 1000.0 / (double)film100;   /* % of the film's fps */
 
-    if (mhz <= 0) mhz = MC_G3_MHZ_UNKNOWN;
-    need = (double)mc_mbs100(w, h, fps100) / 100.0;
-    if (bframes) need = need * (double)MC_G3_BFRAME_PCT / 100.0;
-    budget = (double)mhz * (double)(pclass == MC_PCLASS_BASE
-                                    ? MC_G3_MBS_PER_MHZ_BASE
-                                    : MC_G3_MBS_PER_MHZ_MAIN);
-    p = need * 100.0 / budget;
     if (pct != NULL) *pct = (long)(p + 0.5);
-    if (p <= (double)MC_G3_PLAYS_PCT) return MC_G3_PLAYS;
-    if (p <= (double)MC_G3_STUTTER_PCT) return MC_G3_STUTTER;
+    if (p + 0.05 >= (double)MC_G3_PLAYS_PCT) return MC_G3_PLAYS;
+    if (p + 0.05 >= (double)MC_G3_STUTTER_PCT || p10 >= MC_G3_STUTTER_FPS * 10L)
+        return MC_G3_STUTTER;
     return MC_G3_HEAVY;
+}
+
+/* ---------------- (1.0) durations, details lines ---------------- */
+long mc_dur_parse(const char *s)
+{
+    long part[3], v;
+    int  n = 0, digits;
+    if (s == NULL) return -1;
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == 0) return -1;
+    for (;;)
+    {
+        if (n >= 3) return -1;
+        v = 0; digits = 0;
+        while (*s >= '0' && *s <= '9')
+        {
+            if (v > 100000000L) return -1;
+            v = v * 10 + (*s++ - '0');
+            digits++;
+        }
+        if (digits == 0) return -1;
+        part[n++] = v;
+        if (*s == ':') { s++; continue; }
+        break;
+    }
+    if (*s == '.') { s++; while (*s >= '0' && *s <= '9') s++; }   /* fraction dropped */
+    while (*s == ' ') s++;
+    if (*s == 's' && n == 1) { s++; while (*s == ' ') s++; }
+    if (*s == '(') { while (*s && *s != ')') s++; if (*s == ')') s++; }
+    while (*s == ' ') s++;
+    if (*s != 0) return -1;
+    if (n == 1) return part[0];
+    if (n == 2) return part[1] < 60 ? part[0] * 60L + part[1] : -1;
+    return (part[1] < 60 && part[2] < 60) ? part[0] * 3600L + part[1] * 60L + part[2] : -1;
+}
+
+void mc_dur_fmt(long s, char *out)
+{
+    if (s <= 0) { out[0] = 0; return; }
+    if (s >= 3600L) sprintf(out, "%ld:%02ld:%02ld", s / 3600L, (s / 60L) % 60L, s % 60L);
+    else sprintf(out, "%ld:%02ld", s / 60L, s % 60L);
+}
+
+long mc_dur_nasa_meta(const char *json)
+{
+    static const char *const keys[3] =
+        { "\"QuickTime:Duration\"", "\"Composite:Duration\"", "\"Video:Duration\"" };
+    char v[40];
+    int  k, n;
+    const char *p;
+    long d;
+    if (json == NULL) return -1;
+    for (k = 0; k < 3; k++)
+    {
+        p = strstr(json, keys[k]);
+        if (p == NULL) continue;
+        p += strlen(keys[k]);
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (*p++ != ':') continue;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (*p == '"') p++;
+        for (n = 0; *p && *p != '"' && *p != ',' && *p != '}' && n < (int)sizeof v - 1; n++) v[n] = *p++;
+        v[n] = 0;
+        d = mc_dur_parse(v);
+        if (d > 0) return d;
+    }
+    return -1;
+}
+
+static const char *const kMarkWords[5] =
+    { "plays now", "plays now?", "may stutter", "too heavy", "will not play" };
+const char *mc_mark_word(int mark)
+{
+    return (mark >= 0 && mark < 5) ? kMarkWords[mark] : "";
+}
+
+void mc_mark_line(int mark, int cpu_g3, char *out, long max)
+{
+    char t[64];
+    sprintf(t, "%s on this %s", mc_mark_word(mark), cpu_g3 ? "G3" : "G4");
+    if (max <= 0) return;
+    if ((long)strlen(t) >= max) t[max - 1] = 0;
+    strcpy(out, t);
+}
+
+static void cat_part(char *t, const char *p)
+{
+    if (t[0]) strcat(t, " \341 ");
+    strcat(t, p);
+}
+
+void mc_meta_line1(int year, long dur_s, int w, int h, char *out, long max)
+{
+    char t[80], p[24];
+    t[0] = 0;
+    if (year > 1800 && year < 3000) { sprintf(p, "%d", year); cat_part(t, p); }
+    if (dur_s > 0) { mc_dur_fmt(dur_s, p); cat_part(t, p); }
+    if (w > 0 && h > 0) { sprintf(p, "%dx%d", w, h); cat_part(t, p); }
+    if (max <= 0) return;
+    if ((long)strlen(t) >= max) t[max - 1] = 0;
+    strcpy(out, t);
+}
+
+void mc_meta_line2(const char *codec, int profile, unsigned long bytes, char *out, long max)
+{
+    char t[80], p[32];
+    const char *pn = profile == 66 ? " Baseline" : profile == 77 ? " Main"
+                   : profile == 100 ? " High" : "";
+    t[0] = 0;
+    if (codec != NULL && codec[0])
+    {
+        if (strlen(codec) > 20) return;
+        sprintf(p, "%s%s", codec, pn);
+        cat_part(t, p);
+    }
+    if (bytes > 0)
+    {
+        if (bytes >= 10UL * 1048576UL) sprintf(p, "%lu MB", (bytes + 524288UL) / 1048576UL);
+        else sprintf(p, "%lu.%lu MB", bytes / 1048576UL, ((bytes % 1048576UL) * 10UL) / 1048576UL);
+        cat_part(t, p);
+    }
+    if (max <= 0) return;
+    if ((long)strlen(t) >= max) t[max - 1] = 0;
+    strcpy(out, t);
 }
 
 static int mc_is_512kb(const McFile *f)
@@ -1825,13 +1974,17 @@ static void mc_g3_line(const McAvcInfo *info, char *line)
 
     v = mc_g3_verdict(mhz, info->width, info->height, info->fps100, pc,
                       info->bframes, &pct);
-    if (info->fps100 > 0)
-        sprintf(t, " G3 %ld MHz: %ld.%02ld fps%s, %ld%% of budget",
-                mhz, info->fps100 / 100L, info->fps100 % 100L,
-                info->bframes ? "+B" : "", pct);
-    else
-        sprintf(t, " G3 %ld MHz: fps unknown (30 assumed)%s, %ld%% of "
-                "budget", mhz, info->bframes ? "+B" : "", pct);
+    {   /* (1.0) the predicted painted rate */
+        long p10 = mc_g3_painted10(mhz, info->width, info->height, info->fps100, pc,
+                                   info->bframes);
+        if (info->fps100 > 0)
+            sprintf(t, " G3 %ld MHz: %ld.%ld of %ld.%02ld fps painted%s (%ld%%)",
+                    mhz, p10 / 10L, p10 % 10L, info->fps100 / 100L, info->fps100 % 100L,
+                    info->bframes ? " +B" : "", pct);
+        else
+            sprintf(t, " G3 %ld MHz: %ld.%ld fps painted, film fps unknown (30 assumed)%s (%ld%%)",
+                    mhz, p10 / 10L, p10 % 10L, info->bframes ? " +B" : "", pct);
+    }
     if (strlen(line) + strlen(t) + 30 < 320) strcat(line, t);
     if (v == MC_G3_HEAVY)
     {

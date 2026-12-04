@@ -17,6 +17,14 @@
 #define MC_WIN_W   480
 #define MC_WIN_H   360
 #define MC_TITLE_H 24
+/* (1.0) the 1.0 window: fixed 640x460, fits 800x600 under the menu bar
+   (800x580 work area) with 80 px margins. mc_ui_layout(1) selects it;
+   0 = the 0.6-0.8 480x360 layout (the old demo scenes keep their
+   goldens). The app selects 1 once at start-up. */
+#define MC_WIN10_W 640
+#define MC_WIN10_H 460
+#define MC_POSTER_W 168
+#define MC_POSTER_H 112
 
 enum
 {
@@ -24,6 +32,7 @@ enum
     W_LCD, W_DLFIRST, W_INSECURE, W_BACK, W_MORE, W_STOP, W_PLAY,
     W_SOURCE /* (0.7) the source pop-up, left of the field */,
     W_SUB    /* (0.7) the collection pop-up, heading row (right) */,
+    W_DETAILS /* (1.0) the details panel (poster + facts); 1.0 layout only */,
     W_COUNT
 };
 #define W_NONE (-1)                 /* the metal: drag the window      */
@@ -72,6 +81,7 @@ enum
 #define MC_F_TEST_HOEF 8 /* "Hoefler Text"                             */
 #define MC_F_TEST_PAL  9 /* "Palatino"                                 */
 #define MC_F_BTN       10 /* (0.6.1) button labels: Charcoal (system font), plain */
+#define MC_F_MONO      11 /* (1.0) LCD status and rate: Monaco 12        */
 
 #define MC_AL_LEFT   0
 #define MC_AL_CENTER 1
@@ -96,6 +106,7 @@ typedef struct
     char size[16];         /* files: "298.7 MB"; (0.7) results: "m:ss" */
     char who[48];          /* (0.7) results: channel / account / center */
     char mark[24];         /* files: "plays now?" ...                  */
+    char dur[12];          /* (1.0) "63:40", "1:02:03"; "" = unknown ("-") */
     unsigned char dot;     /* MC_DOT_*                                 */
     unsigned char note;    /* MC_NOTE_*: a per-file verdict note; a
                               STUTTER note turns an OK dot orange and the
@@ -140,7 +151,38 @@ typedef struct
     int  cols;             /* results rows: title | who | m:ss          */
     unsigned char flags[W_COUNT];
     McRect dirty;
+
+    /* (1.0) the 1.0 layout: details panel. det_title "" = "Nothing
+       selected". poster: MC_PST_*; poster_xrgb (host / demo) = 168x112
+       32-bit xRGB drawn into the panel; the Mac leaves it NULL and
+       CopyBits its cached GWorld over the poster rect after rendering */
+    int  v10;              /* set by mc_ui_init from mc_ui_layout()   */
+    char det_title[96];
+    char det_meta1[64];    /* "1965 \341 63:40 \341 640x480"            */
+    char det_meta2[64];    /* "H.264 High \341 376 MB"                  */
+    char det_desc[2][64];  /* two lines (mc_ui_wrap2)                 */
+    char det_mark[48];     /* "plays now on this G4"                  */
+    unsigned char det_dot; /* MC_DOT_*                                */
+    int  poster;           /* MC_PST_*                                */
+    int  poster_prog;      /* 0..1000 while loading, -1 = no bar      */
+    const unsigned char *poster_xrgb;
+    char lcd_hint[120];    /* (1.0) Geneva 9/10 under the status      */
 } McUi;
+
+#define MC_PST_FALLBACK 0  /* icon motif (none / failed / posters off) */
+#define MC_PST_LOADING  1  /* dark frame, small motif, "Loading poster" */
+#define MC_PST_IMAGE    2  /* the image (poster_xrgb or the shell's blit) */
+
+/* (1.0) layout selection (see MC_WIN10_W) and the current window size */
+void mc_ui_layout(int v10);
+int  mc_ui_layout_v10(void);
+int  mc_ui_win_w(void);
+int  mc_ui_win_h(void);
+/* (1.0) the poster rect (168x112) inside the details panel */
+void mc_ui_poster_rect(McRect *r);
+/* (1.0) split text into two lines of at most cols characters at word
+   breaks; the second ends in "..." (MacRoman 0xC9) when text is longer */
+void mc_ui_wrap2(const char *text, int cols, char *l1, char *l2, int max);
 
 void mc_ui_init(McUi *ui);
 /* recompute enabled/checked flags from the state (0.4's UpdateButtons

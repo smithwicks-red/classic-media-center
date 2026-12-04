@@ -21,11 +21,13 @@
 #include <string.h>
 #include "mc_demo.h"
 
-#define W MC_WIN_W
-#define H MC_WIN_H
+/* (1.0) per-scene size: 480x360 (0.6-0.8 scenes) or 640x460 (1.0) */
+static int gW = MC_WIN_W, gH = MC_WIN_H;
+#define W gW
+#define H gH
 
-static unsigned char gPix[W * H * 4];
-static unsigned char gTile[W * H * 4];
+static unsigned char gPix[MC_WIN10_W * MC_WIN10_H * 4];
+static unsigned char gTile[MC_WIN10_W * MC_WIN10_H * 4];
 static McRun gRuns[200];
 
 /* ---------------- crc32 ---------------- */
@@ -103,7 +105,8 @@ static void render_tiled(const McUi *ui, int n, unsigned char *pix)
 #define FT_INFO2 "Host render: Hoefler Text / Palatino = DejaVu Serif Condensed stand-ins; smoothing: n/a"
 
 static const int kList[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, MC_DEMO_FONTTEST,
-                             10, 11, 12, 13 };   /* (0.7) sources */
+                             10, 11, 12, 13,     /* (0.7) sources */
+                             14, 15, 16, 17 };   /* (1.0) 640x460 */
 #define NLIST ((int)(sizeof kList / sizeof kList[0]))
 
 static int scene_runs(const McUi *ui, int n, const McRect *all)
@@ -116,7 +119,8 @@ static int scene_runs(const McUi *ui, int n, const McRect *all)
 /* -d: "MC dump N" exactly as MediaCenter.c writes it */
 static int write_dump(const char *dir, int n, const unsigned char *pix)
 {
-    static unsigned char row[1984];
+    static unsigned char row[MC_WIN10_W * 4 + 64];
+    long rb = (long)W * 4 + 64;          /* 1984 at 480 wide, as 0.6 */
     unsigned char h[MC_DUMP_HDR];
     char  path[512];
     FILE *f;
@@ -124,13 +128,13 @@ static int write_dump(const char *dir, int n, const unsigned char *pix)
     sprintf(path, "%s/MC dump %d", dir, n);
     f = fopen(path, "wb");
     if (f == NULL) { perror(path); return 1; }
-    mc_dump_header(h, W, H, (long)sizeof row);
+    mc_dump_header(h, W, H, rb);
     fwrite(h, 1, sizeof h, f);
     for (y = 0; y < H; y++)
     {
-        memset(row, 0xEE, sizeof row);      /* GWorld padding: junk */
+        memset(row, 0xEE, (size_t)rb);      /* GWorld padding: junk */
         memcpy(row, pix + (long)y * W * 4, (size_t)W * 4);
-        fwrite(row, 1, sizeof row, f);
+        fwrite(row, 1, (size_t)rb, f);
     }
     fclose(f);
     return 0;
@@ -146,11 +150,13 @@ int main(int argc, char **argv)
     int    dumps = (argc > 2 && strcmp(argv[1], "-d") == 0);
 
     if (argc < 2) { fprintf(stderr, "usage: mc_skin_render OUTDIR | -t | -d DIR\n"); return 2; }
-    mc_rect_set(&all, 0, 0, W, H);
     for (i = 0; i < NLIST; i++)
     {
         k = kList[i];
-        if (k != MC_DEMO_FONTTEST && mc_demo_scene(k, &ui) != 0) return 3;
+        if (k == MC_DEMO_FONTTEST) mc_ui_layout(0);
+        else if (mc_demo_scene(k, &ui) != 0) return 3;
+        gW = mc_ui_win_w(); gH = mc_ui_win_h();
+        mc_rect_set(&all, 0, 0, W, H);
         render_full(&ui, k, gPix);
         cr = crc32(0, gPix, (unsigned long)W * H * 4);
         n = scene_runs(&ui, k, &all);

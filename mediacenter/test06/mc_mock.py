@@ -19,6 +19,8 @@ FONTS = {
     "UIB": (f"{DJ}/DejaVuSansCondensed-Bold.ttf", 1.0, 0.92),
     # (0.6) font test stand-ins for Hoefler Text / Palatino
     "SERIF": (f"{DJ}/DejaVuSerifCondensed.ttf", 1.0, 0.92),
+    # (1.0) MC_F_MONO: Monaco 12 stand-in
+    "MONO": (f"{DJ}/DejaVuSansMono.ttf", 1.0, 0.86),
 }
 _cache = {}
 
@@ -30,6 +32,8 @@ def font(key, px):
     return _cache[k], xs
 
 def role_font(role, serif):
+    if role == 11:
+        return "MONO"
     if role == 10:
         return "UI"   # MC_F_BTN: Charcoal stand-in
     if role in (0, 1, 7):
@@ -91,7 +95,10 @@ def draw_run(img, r, serif):
     paste(0, (cr, cg, cb), 255)
 
 def load(rawdir, name):
+    global W, H
     raw = open(os.path.join(rawdir, name + ".xrgb"), "rb").read()
+    # (1.0) 640x460 scenes beside the 480x360 ones
+    W, H = (640, 460) if len(raw) == 640 * 460 * 4 else (480, 360)
     assert len(raw) == W * H * 4
     # big-endian xRGB -> RGB: drop byte 0 of every pixel
     rgb = bytes(b for i, b in enumerate(raw) if i % 4)
@@ -105,6 +112,7 @@ def runs(rawdir, name):
     return out
 
 def main():
+    global W, H
     rawdir, outdir = sys.argv[1], sys.argv[2]
     os.makedirs(outdir, exist_ok=True)
     scenes = sorted(n[:-5] for n in os.listdir(rawdir) if n.endswith(".xrgb"))
@@ -119,6 +127,9 @@ def main():
             img.save(os.path.join(outdir, f"{s}.png"))
             img.resize((W * 2, H * 2), Image.NEAREST).save(os.path.join(outdir, f"{s}@2x.png"))
             made[(s, serif)] = img
+    # (1.0) the contact sheet keeps the 480x360 screens only
+    W, H = 480, 360
+    scenes = [s for s in scenes if made[(s, "G")].size == (W, H)]
     # contact sheet: every screen (MC Garamond headings), 3 across, captions
     cap = ImageFont.truetype(f"{DJ}/DejaVuSans.ttf", 13)
     cols, gap, ch = 3, 24, 22

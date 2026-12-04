@@ -12,6 +12,7 @@
     second table and an index.
 */
 #include <stddef.h>
+#include <string.h>
 #include "mc_skin.h"
 
 #define SUB 16
@@ -31,7 +32,7 @@ enum
     P_FOCUS,
     P_LCD_TOP, P_LCD_BOT, P_LCD_EDGE_T, P_LCD_EDGE_B,
     P_BAR_EDGE, P_BAR_TRACK, P_BAR_TOP, P_BAR_BOT,
-    P_DOT_GREEN, P_DOT_AMBER, P_DOT_RED, P_DOT_AQUA,
+    P_DOT_GREEN, P_DOT_AMBER, P_DOT_RED, P_DOT_AQUA, P_DOT_GREY,
     P_COUNT
 };
 
@@ -46,7 +47,8 @@ static const unsigned char kPal[P_COUNT][3] =
     { 92, 150, 228},
     {200, 212, 190}, {222, 231, 212}, { 92, 100,  88}, {150, 158, 144},
     {112, 122, 106}, {182, 194, 172}, { 98, 112,  94}, { 60,  72,  58},
-    { 62, 172,  72}, {242, 124,  18}, {214,  52,  42}, { 64, 132, 222}
+    /* (1.0) D1 mark colours: green #6CCB3A, amber #E8A72C, red #D9493A, grey #9A9A96 */
+    {108, 203,  58}, {232, 167,  44}, {217,  73,  58}, { 64, 132, 222}, {154, 154, 150}
 };
 
 /* ------------------------------------------------------------------
@@ -659,6 +661,33 @@ void mc_skin_lcd(McCanvas *cv, const McRect *r)
     rr_paint(cv, &b, rad - SUB, &g, 0, 0, 0, 256, NULL);
 }
 
+/* (1.0) the green LCD of the 640x460 window: rounded r8, #B9D7A0,
+   border #6E8F55, inner shadow at t+1, highlight at b-2 */
+void mc_skin_lcd10(McCanvas *cv, const McRect *r)
+{
+    McRect b;
+    mc_skin_fill(cv, r, 8, 0x6E, 0x8F, 0x55, 256);
+    b = *r; b.l++; b.t++; b.r--; b.b--;
+    mc_skin_fill(cv, &b, 7, 0xB9, 0xD7, 0xA0, 256);
+    mc_rect_set(&b, r->l + 6, r->t + 1, r->r - 6, r->t + 2);
+    mc_skin_fill(cv, &b, 0, 0x6E, 0x8F, 0x55, 256);
+    mc_rect_set(&b, r->l + 6, r->b - 2, r->r - 6, r->b - 1);
+    mc_skin_fill(cv, &b, 0, 0xCF, 0xE5, 0xBC, 256);
+}
+
+/* (1.0) LCD progress: track #9FC283, 1-px #6E8F55 border, fill #3E5E2A */
+void mc_skin_progress10(McCanvas *cv, const McRect *r, int permille)
+{
+    McRect b;
+    if (permille < 0) return;
+    if (permille > 1000) permille = 1000;
+    mc_skin_frame_rect(cv, r, 0x6E, 0x8F, 0x55);
+    b = *r; b.l++; b.t++; b.r--; b.b--;
+    mc_skin_fill(cv, &b, 0, 0x9F, 0xC2, 0x83, 256);
+    b.r = (short)(b.l + ((long)(b.r - b.l) * permille + 500L) / 1000L);
+    if (b.r > b.l) mc_skin_fill(cv, &b, 0, 0x3E, 0x5E, 0x2A, 256);
+}
+
 void mc_skin_progress(McCanvas *cv, const McRect *r, int permille)
 {
     McRect b;
@@ -697,8 +726,11 @@ void mc_skin_dot(McCanvas *cv, int cx, int cy, int kind)
     int    c, hollow;
     Grad   ga;
     if (kind == MC_DOT_NONE) return;
+    /* (1.0) plays now / plays now? green, may stutter amber, too heavy
+       red, will not play (and its "?" guess) grey */
     c = (kind == MC_DOT_OK || kind == MC_DOT_OK_GUESS) ? P_DOT_GREEN
-      : (kind == MC_DOT_WARN ? P_DOT_AMBER : P_DOT_RED);
+      : kind == MC_DOT_WARN ? P_DOT_AMBER
+      : kind == MC_DOT_HEAVY ? P_DOT_RED : P_DOT_GREY;
     hollow = (kind == MC_DOT_OK_GUESS || kind == MC_DOT_NO_GUESS);
     mc_rect_set(&r, cx - 4, cy - 4, cx + 5, cy + 5);
     rr_flat(cv, &r, 72, c, 256);
@@ -713,6 +745,84 @@ void mc_skin_dot(McCanvas *cv, int cx, int cy, int kind)
     grad_stop(&ga, 0, 220, 0, 0);
     grad_stop(&ga, 256, 40, 0, 0);
     rr_paint(cv, &h, 40, NULL, 255, 255, 255, 256, &ga);
+}
+
+/* (1.0) a dot on a selected row: 1-px white halo first */
+void mc_skin_dot_halo(McCanvas *cv, int cx, int cy, int kind)
+{
+    McRect r;
+    if (kind == MC_DOT_NONE) return;
+    mc_rect_set(&r, cx - 5, cy - 5, cx + 6, cy + 6);
+    rr_rgb(cv, &r, 88, 255, 256);
+    mc_skin_dot(cv, cx, cy, kind);
+}
+
+/* (1.0) flat fill, radius in px (0 = square), alpha 0..256 */
+void mc_skin_fill(McCanvas *cv, const McRect *r, int radius, int red, int green,
+                  int blue, int alpha)
+{
+    rr_paint(cv, r, (long)radius * SUB, NULL, red, green, blue, alpha, NULL);
+}
+
+/* (1.0) a 1-px frame just inside r */
+void mc_skin_frame_rect(McCanvas *cv, const McRect *r, int red, int green, int blue)
+{
+    McRect e;
+    mc_rect_set(&e, r->l, r->t, r->r, r->t + 1); mc_skin_fill(cv, &e, 0, red, green, blue, 256);
+    mc_rect_set(&e, r->l, r->b - 1, r->r, r->b); mc_skin_fill(cv, &e, 0, red, green, blue, 256);
+    mc_rect_set(&e, r->l, r->t, r->l + 1, r->b); mc_skin_fill(cv, &e, 0, red, green, blue, 256);
+    mc_rect_set(&e, r->r - 1, r->t, r->r, r->b); mc_skin_fill(cv, &e, 0, red, green, blue, 256);
+}
+
+/* (1.0) the details panel: rounded r6, #E8E8E5, border #A3A39E */
+void mc_skin_panel(McCanvas *cv, const McRect *r)
+{
+    McRect b;
+    mc_skin_fill(cv, r, 6, 0xA3, 0xA3, 0x9E, 256);
+    b = *r; b.l++; b.t++; b.r--; b.b--;
+    mc_skin_fill(cv, &b, 5, 0xE8, 0xE8, 0xE5, 256);
+}
+
+/* (1.0) the icon motif (fallback poster art): bezel, two screws, an LCD
+   with a play triangle. r is the box it fills */
+void mc_skin_motif(McCanvas *cv, const McRect *r, int screws)
+{
+    McRect b, l;
+    long   w = r->r - r->l, h = r->b - r->t, cx, cy, s;
+    b = *r;
+    mc_skin_fill(cv, &b, 8, 0x6B, 0x6B, 0x68, 256);
+    b.l++; b.t++; b.r--; b.b--;
+    mc_skin_fill(cv, &b, 7, 0xCF, 0xCF, 0xCB, 256);
+    mc_rect_set(&l, (int)(r->l + w / 8), (int)(r->t + h / 6), (int)(r->r - w / 8),
+                (int)(r->b - h / 4));
+    mc_skin_fill(cv, &l, 4, 0x6E, 0x8F, 0x55, 256);
+    l.l++; l.t++; l.r--; l.b--;
+    mc_skin_fill(cv, &l, 3, 0xB9, 0xD7, 0xA0, 256);
+    cx = (l.l + l.r) / 2; cy = (l.t + l.b) / 2;
+    s = (l.b - l.t) / 3;
+    if (s < 3) s = 3;
+    seg(cv, (cx - s / 2) * SUB, (cy - s) * SUB, (cx - s / 2) * SUB, (cy + s) * SUB, SUB, 0x3E, 0x5E, 0x2A, 256);
+    seg(cv, (cx - s / 2) * SUB, (cy - s) * SUB, (cx + s) * SUB, cy * SUB, SUB, 0x3E, 0x5E, 0x2A, 256);
+    seg(cv, (cx - s / 2) * SUB, (cy + s) * SUB, (cx + s) * SUB, cy * SUB, SUB, 0x3E, 0x5E, 0x2A, 256);
+    if (screws)
+    {
+        mc_rect_set(&b, r->l + 4, r->b - 8, r->l + 8, r->b - 4); mc_skin_fill(cv, &b, 2, 0x6B, 0x6B, 0x68, 256);
+        mc_rect_set(&b, r->r - 8, r->b - 8, r->r - 4, r->b - 4); mc_skin_fill(cv, &b, 2, 0x6B, 0x6B, 0x68, 256);
+    }
+}
+
+/* (1.0) copy 32-bit xRGB pixels (a decoded poster) to x,y, clipped */
+void mc_skin_blit32(McCanvas *cv, int x, int y, const unsigned char *px,
+                    int w, int h, long rowBytes)
+{
+    McRect r, a;
+    int    yy;
+    mc_rect_set(&r, x, y, x + w, y + h);
+    if (!mc_rect_sect(&r, &cv->clip, &a)) return;
+    for (yy = a.t; yy < a.b; yy++)
+        memcpy(cv->base + (long)yy * cv->rowBytes + (long)a.l * 4,
+               px + (long)(yy - y) * rowBytes + (long)(a.l - x) * 4,
+               (size_t)(a.r - a.l) * 4);
 }
 
 void mc_skin_glyph(McCanvas *cv, const McRect *r, int glyph)

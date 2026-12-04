@@ -6,7 +6,7 @@
 #include "mc_layout.h"
 
 /* ---------------- the widget table (l, t, r, b) at 480x360 ---------------- */
-static const McRect kRects[W_COUNT] =
+static const McRect kRects06[W_COUNT] =
 {
     {   0,   0, 480,  24 },     /* W_TITLE    */
     {   9,   6,  21,  18 },     /* W_CLOSE    */
@@ -23,8 +23,32 @@ static const McRect kRects[W_COUNT] =
     { 300, 321, 372, 345 },     /* W_STOP     */
     { 384, 321, 468, 345 },     /* W_PLAY     */
     {  12,  31, 140,  53 },     /* W_SOURCE   (0.7) */
-    { 300,  57, 466,  75 }      /* W_SUB      (0.7) */
+    { 300,  57, 466,  75 },     /* W_SUB      (0.7) */
+    {   0,   0,   0,   0 }      /* W_DETAILS  (1.0 only) */
 };
+/* (1.0) 640x460 (D1 MC10_DESIGN_SPEC.md section 4) */
+static const McRect kRects10[W_COUNT] =
+{
+    {   0,   0, 640,  24 },     /* W_TITLE    */
+    {   9,   6,  21,  18 },     /* W_CLOSE    */
+    {  25,   6,  37,  18 },     /* W_SHADE    */
+    { 174,  37, 514,  59 },     /* W_FIELD    */
+    { 524,  36, 624,  60 },     /* W_SEARCH   */
+    {  16,  64, 404,  86 },     /* W_HEADING  */
+    {  16,  88, 404, 330 },     /* W_LIST     */
+    {  16, 342, 624, 398 },     /* W_LCD      */
+    {   0,   0,   0,   0 },     /* W_DLFIRST  (1.0: Preferences) */
+    {   0,   0,   0,   0 },     /* W_INSECURE (1.0: Preferences) */
+    {  16, 410, 102, 434 },     /* W_BACK     */
+    { 112, 410, 224, 434 },     /* W_MORE     */
+    { 432, 410, 518, 434 },     /* W_STOP     */
+    { 528, 410, 624, 434 },     /* W_PLAY     */
+    {  16,  37, 164,  59 },     /* W_SOURCE   */
+    { 254,  65, 404,  85 },     /* W_SUB      */
+    { 416,  88, 624, 330 }      /* W_DETAILS  */
+};
+static const McRect *kRects = kRects06;
+static int gV10 = 0;
 /* (0.7) the field beside the source pop-up */
 static const McRect kFieldSrc = { 146, 31, 382, 53 };
 
@@ -35,12 +59,14 @@ static const char *const kLabels[W_COUNT] =
     "Back", "More results", "Stop", "Play", "", ""
 };
 
-/* inside the list well: rows on the left, the scroller on the right */
-#define LIST_IN_L 13
-#define LIST_IN_T 78
-#define LIST_IN_R 467
-#define LIST_IN_B 238
-#define SCROLL_W  12
+/* inside the list well: rows on the left, the scroller on the right
+   ((1.0) under the column header 17,89,402,108) */
+#define LIST_IN_L (gV10 ? 17 : 13)
+#define LIST_IN_T (gV10 ? 109 : 78)
+#define LIST_IN_R (gV10 ? 403 : 467)
+#define LIST_IN_B (gV10 ? 329 : 238)
+#define SCROLL_W  (gV10 ? 15 : 12)
+#define ROW_H     (gV10 ? 22 : MC_ROW_H)
 
 /* the LCD's insides */
 #define LCD_GLYPH_L 20
@@ -56,6 +82,37 @@ static void copy(char *d, const char *s, size_t n)
     d[k] = 0;
 }
 
+void mc_ui_layout(int v10)
+{
+    gV10 = v10 != 0;
+    kRects = gV10 ? kRects10 : kRects06;
+}
+int mc_ui_layout_v10(void) { return gV10; }
+int mc_ui_win_w(void) { return gV10 ? MC_WIN10_W : MC_WIN_W; }
+int mc_ui_win_h(void) { return gV10 ? MC_WIN10_H : MC_WIN_H; }
+void mc_ui_poster_rect(McRect *r) { mc_rect_set(r, 436, 100, 604, 212); }
+
+void mc_ui_wrap2(const char *text, int cols, char *l1, char *l2, int max)
+{
+    int n = (int)strlen(text), cut, k;
+    l1[0] = l2[0] = 0;
+    if (cols >= max) cols = max - 1;
+    if (cols < 4) return;
+    while (*text == ' ') { text++; n--; }
+    if (n <= cols) { copy(l1, text, (size_t)max); return; }
+    for (cut = cols; cut > 0 && text[cut] != ' '; cut--) ;
+    if (cut == 0) cut = cols;
+    memcpy(l1, text, (size_t)cut); l1[cut] = 0;
+    text += cut; while (*text == ' ') text++;
+    n = (int)strlen(text);
+    if (n <= cols) { copy(l2, text, (size_t)max); return; }
+    for (k = cols - 1; k > 0 && text[k] != ' '; k--) ;
+    if (k < cols / 2) k = cols - 1;
+    memcpy(l2, text, (size_t)k);
+    while (k > 0 && l2[k - 1] == ' ') k--;
+    l2[k] = (char)0xC9; l2[k + 1] = 0;   /* MacRoman ellipsis */
+}
+
 const McRect *mc_ui_rect(int w)
 {
     return &kRects[w];
@@ -66,13 +123,13 @@ void mc_ui_dirty(McUi *ui, int w)
     McRect r = kRects[w];
     /* glow and shadows reach 3 px out */
     r.l -= 4; r.t -= 4; r.r += 4; r.b += 4;
-    if (w == W_TITLE) { r.l = 0; r.t = 0; r.r = MC_WIN_W; r.b = MC_TITLE_H + 2; }
+    if (w == W_TITLE) { r.l = 0; r.t = 0; r.r = (short)mc_ui_win_w(); r.b = MC_TITLE_H + 2; }
     mc_rect_union(&ui->dirty, &r);
 }
 
 void mc_ui_dirty_all(McUi *ui)
 {
-    mc_rect_set(&ui->dirty, 0, 0, MC_WIN_W, MC_WIN_H);
+    mc_rect_set(&ui->dirty, 0, 0, mc_ui_win_w(), mc_ui_win_h());
 }
 
 void mc_ui_init(McUi *ui)
@@ -84,6 +141,8 @@ void mc_ui_init(McUi *ui)
     ui->sel = -1;
     ui->progress = -1;
     ui->pressed = W_NONE;
+    ui->v10 = gV10;
+    ui->poster_prog = -1;
     mc_ui_sync(ui);
     mc_ui_dirty_all(ui);
 }
@@ -92,13 +151,15 @@ int mc_ui_shown(const McUi *ui, int w)
 {
     if (w == W_SOURCE) return ui->src_label[0] != 0;
     if (w == W_SUB) return ui->src_label[0] != 0 && ui->sub_label[0] != 0;
+    if (w == W_DETAILS) return gV10;
+    if (w == W_DLFIRST || w == W_INSECURE) return !gV10;
     return w >= 0 && w < W_COUNT;
 }
 
 void mc_ui_wrect(const McUi *ui, int w, McRect *r)
 {
     if (!mc_ui_shown(ui, w)) { mc_rect_set(r, 0, 0, 0, 0); return; }
-    if (w == W_FIELD && ui->src_label[0]) { *r = kFieldSrc; return; }
+    if (w == W_FIELD && ui->src_label[0] && !gV10) { *r = kFieldSrc; return; }
     *r = kRects[w];
 }
 
@@ -174,8 +235,8 @@ void mc_ui_row_rect(const McUi *ui, int row, McRect *r)
         mc_rect_set(r, 0, 0, 0, 0);
         return;
     }
-    mc_rect_set(r, LIST_IN_L, LIST_IN_T + k * MC_ROW_H,
-                LIST_IN_R - SCROLL_W, LIST_IN_T + (k + 1) * MC_ROW_H);
+    mc_rect_set(r, LIST_IN_L, LIST_IN_T + k * ROW_H,
+                LIST_IN_R - SCROLL_W, LIST_IN_T + (k + 1) * ROW_H);
 }
 
 int mc_ui_max_top(const McUi *ui)
@@ -245,7 +306,7 @@ int mc_ui_hit(const McUi *ui, int x, int y, int *part, int *row)
     *row = -1;
     for (w = W_COUNT - 1; w >= W_CLOSE; w--)   /* (0.7) W_SUB lies on W_HEADING */
     {
-        if (w == W_HEADING || w == W_LCD || w == W_SHADE)
+        if (w == W_HEADING || w == W_LCD || w == W_SHADE || w == W_DETAILS)
             continue;                                   /* metal: drag */
         mc_ui_wrect(ui, w, &k);
         if (!inrect(&k, x, y)) continue;
@@ -269,7 +330,7 @@ int mc_ui_hit(const McUi *ui, int x, int y, int *part, int *row)
             mc_ui_list_rows_rect(&rr);
             if (inrect(&rr, x, y))
             {
-                int k = ui->top + (y - LIST_IN_T) / MC_ROW_H;
+                int k = ui->top + (y - LIST_IN_T) / ROW_H;
                 if (k < ui->nrows) *row = k;
             }
         }
@@ -281,8 +342,10 @@ int mc_ui_hit(const McUi *ui, int x, int y, int *part, int *row)
 /* ---------------- notes -> dot and mark ---------------- */
 int mc_ui_row_dot(const McRow *r)
 {
-    if ((r->note == MC_NOTE_STUTTER || r->note == MC_NOTE_HEAVY)
-        && r->dot != MC_DOT_NO && r->dot != MC_DOT_NO_GUESS)
+    /* (1.0) too heavy has its own red dot; will not play is grey */
+    if (r->note == MC_NOTE_HEAVY && r->dot != MC_DOT_NO && r->dot != MC_DOT_NO_GUESS)
+        return MC_DOT_HEAVY;
+    if (r->note == MC_NOTE_STUTTER && r->dot != MC_DOT_NO && r->dot != MC_DOT_NO_GUESS)
         return MC_DOT_WARN;
     return r->dot;
 }
@@ -445,6 +508,7 @@ static int st(const McUi *ui, int w)
 static int touches(const McRect *clip, int w)
 {
     McRect r = kRects[w], o;
+    if (r.r <= r.l) return 0;
     r.l -= 4; r.t -= 4; r.r += 4; r.b += 4;
     return mc_rect_sect(&r, clip, &o);
 }
@@ -459,6 +523,25 @@ static void render_list(const McUi *ui, McCanvas *cv)
     McRect s, r;
     int    i, en = (ui->flags[W_LIST] & MC_WF_ENABLED) != 0;
     mc_skin_list_well(cv, &kRects[W_LIST], ui->focus == MC_FOC_LIST && ui->active && en);
+    if (gV10)
+    {   /* (1.0) column header, stripes, dot column at x306 */
+        mc_rect_set(&r, 17, 89, 402, 108);
+        mc_skin_fill(cv, &r, 0, 0xE4, 0xE4, 0xE1, 256);
+        mc_rect_set(&r, 17, 108, 402, 109);
+        mc_skin_fill(cv, &r, 0, 0xB5, 0xB5, 0xB0, 256);
+        for (i = ui->top; i < ui->nrows && i < ui->top + MC_LIST_ROWS; i++)
+        {
+            int d = mc_ui_row_dot(&ui->rows[i]);
+            mc_ui_row_rect(ui, i, &r);
+            if (i == ui->sel) mc_skin_selection(cv, &r, ui->active && en);
+            else if ((i - ui->top) & 1) mc_skin_fill(cv, &r, 0, 0xF3, 0xF5, 0xF8, 256);
+            if (d && i == ui->sel && ui->active && en) mc_skin_dot_halo(cv, 306, r.t + 11, d);
+            else if (d) mc_skin_dot(cv, 306, r.t + 11, d);
+        }
+        scroller_rect(&s);
+        mc_skin_scroller(cv, &s, ui->nrows, MC_LIST_ROWS, ui->top, en);
+        return;
+    }
     for (i = ui->top; i < ui->nrows && i < ui->top + MC_LIST_ROWS; i++)
     {
         mc_ui_row_rect(ui, i, &r);
@@ -468,6 +551,47 @@ static void render_list(const McUi *ui, McCanvas *cv)
     }
     scroller_rect(&s);
     mc_skin_scroller(cv, &s, ui->nrows, MC_LIST_ROWS, ui->top, en);
+}
+
+/* (1.0) the details panel: poster (image / loading / motif), facts */
+static void render_details(const McUi *ui, McCanvas *cv)
+{
+    McRect p, b;
+    mc_skin_panel(cv, &kRects[W_DETAILS]);
+    mc_ui_poster_rect(&p);
+    if (ui->det_title[0] == 0)
+    {   /* nothing selected: the motif, no frame */
+        mc_skin_motif(cv, &p, 1);
+        return;
+    }
+    b = p; b.l--; b.t--; b.r++; b.b++;
+    mc_skin_frame_rect(cv, &b, 0xA3, 0xA3, 0x9E);
+    mc_skin_fill(cv, &p, 0, 0x1E, 0x1E, 0x1C, 256);
+    if (ui->poster == MC_PST_IMAGE)
+    {
+        if (ui->poster_xrgb != NULL)
+            mc_skin_blit32(cv, p.l, p.t, ui->poster_xrgb, MC_POSTER_W, MC_POSTER_H,
+                           (long)MC_POSTER_W * 4);
+    }
+    else if (ui->poster == MC_PST_LOADING)
+    {
+        mc_rect_set(&b, p.l + 44, p.t + 14, p.r - 44, p.b - 30);
+        mc_skin_motif(cv, &b, 0);
+        mc_rect_set(&b, p.l + 44, p.b - 9, p.r - 44, p.b - 5);
+        mc_skin_frame_rect(cv, &b, 0x70, 0x70, 0x6C);
+        if (ui->poster_prog > 0)
+        {
+            b.l++; b.t++; b.b--;
+            b.r = (short)(b.l + ((long)(p.r - 44 - 1 - b.l) * ui->poster_prog) / 1000L);
+            mc_skin_fill(cv, &b, 0, 0x6C, 0xCB, 0x3A, 256);
+        }
+    }
+    else
+    {
+        mc_rect_set(&b, p.l + 30, p.t + 10, p.r - 30, p.b - 10);
+        mc_skin_motif(cv, &b, 1);
+    }
+    if (ui->det_dot) mc_skin_dot(cv, 440, 314, ui->det_dot);
 }
 
 void mc_ui_render(const McUi *ui, McCanvas *cv, const McRect *clip)
@@ -492,6 +616,9 @@ void mc_ui_render(const McUi *ui, McCanvas *cv, const McRect *clip)
             case W_SHADE:
                 /* 0.6: no collapse button (owner decision, U3): metal only */
                 break;
+            case W_DETAILS:
+                render_details(ui, cv);
+                break;
             case W_SOURCE: case W_SUB:
                 if (mc_ui_shown(ui, w)) mc_skin_popup(cv, &kRects[w], st(ui, w));
                 break;
@@ -504,7 +631,8 @@ void mc_ui_render(const McUi *ui, McCanvas *cv, const McRect *clip)
                     && !ui->busy && ui->field[0] == 0)
                 {
                     /* the host's stand-in for TextEdit's caret */
-                    mc_skin_caret(cv, b.l + 11, 36, 49);
+                    if (gV10) mc_skin_caret(cv, b.l + 8, b.t + 5, b.b - 5);
+                    else mc_skin_caret(cv, b.l + 11, 36, 49);
                 }
                 break;
             case W_SEARCH: case W_BACK: case W_MORE: case W_STOP: case W_PLAY:
@@ -516,7 +644,19 @@ void mc_ui_render(const McUi *ui, McCanvas *cv, const McRect *clip)
                 render_list(ui, cv);
                 break;
             case W_LCD:
-                mc_skin_lcd(cv, &kRects[w]);
+                if (gV10) mc_skin_lcd10(cv, &kRects[w]);
+                else mc_skin_lcd(cv, &kRects[w]);
+                if (gV10)
+                {
+                    if (ui->glyph != MC_GLYPH_NONE)
+                    {
+                        mc_rect_set(&b, 24, 349, 40, 365);
+                        mc_skin_glyph(cv, &b, ui->glyph);
+                    }
+                    mc_rect_set(&b, 32, 372, 608, 382);
+                    mc_skin_progress10(cv, &b, ui->progress);
+                    break;
+                }
                 if (ui->glyph != MC_GLYPH_NONE)
                 {
                     mc_rect_set(&b, LCD_GLYPH_L, LCD_GLYPH_T, LCD_GLYPH_L + 16, LCD_GLYPH_T + 16);
@@ -526,6 +666,7 @@ void mc_ui_render(const McUi *ui, McCanvas *cv, const McRect *clip)
                 mc_skin_progress(cv, &b, ui->progress);
                 break;
             case W_DLFIRST: case W_INSECURE:
+                if (!mc_ui_shown(ui, w)) break;
                 checkbox_box(w, &b);
                 mc_skin_checkbox(cv, &b, (ui->flags[w] & MC_WF_CHECKED) != 0, st(ui, w));
                 break;
@@ -562,12 +703,129 @@ static void run(Runs *R, const char *text, int l, int t, int r, int b, int base,
 
 static void grey(int en, int *v) { *v = en ? 20 : 150; }
 
+/* (1.0) the text of the 640x460 layout (D1 spec sections 4 and 6) */
+#define INK 30, 30, 28
+#define DIM 85, 85, 79
+#define DIS 140, 140, 136
+static int runs10(const McUi *ui, Runs *R)
+{
+    int  w, v, i, en, tl;
+    McRect r, o;
+    const McRect *k;
+
+    run(R, kLabels[W_TITLE], 44, 0, 596, MC_TITLE_H, 17, MC_F_TITLE, 13,
+        MC_AL_CENTER, ui->active ? 34 : 120, ui->active ? 34 : 120,
+        ui->active ? 36 : 122, 1);
+    mc_ui_wrect(ui, W_FIELD, &r);
+    if (ui->field[0] && ui->draw_field_text)
+        run(R, ui->field, r.l + 8, r.t + 2, r.r - 8, r.b - 2, 52, MC_F_UI, 12, MC_AL_LEFT, 0, 0, 0, 0);
+    else if (ui->field[0] == 0)
+        run(R, ui->placeholder[0] ? ui->placeholder : "Search Internet Archive",
+            r.l + 12, r.t + 2, r.r - 8, r.b - 2, 52, MC_F_UI, 12, MC_AL_LEFT, 158, 158, 162, 0);
+    if (mc_ui_shown(ui, W_SOURCE))
+    {
+        k = &kRects[W_SOURCE];
+        en = (ui->flags[W_SOURCE] & MC_WF_ENABLED) != 0;
+        grey(en, &v);
+        run(R, ui->src_label, 26, k->t, k->r - 22, k->b, 52, MC_F_UI, 12, MC_AL_LEFT, v, v, v, 0);
+    }
+    if (mc_ui_shown(ui, W_SUB))
+    {
+        k = &kRects[W_SUB];
+        en = (ui->flags[W_SUB] & MC_WF_ENABLED) != 0;
+        grey(en, &v);
+        run(R, ui->sub_label, k->l + 8, k->t, k->r - 20, k->b, k->t + 14, MC_F_SMALL, 10,
+            MC_AL_LEFT, v, v, v, 0);
+        run(R, ui->heading, 16, 64, 180, 86, 80, MC_F_HEAD, 16, MC_AL_LEFT, INK, 0);
+        run(R, ui->head_right, 182, 66, 248, 86, 80, MC_F_SMALL, 10, MC_AL_RIGHT, DIM, 0);
+    }
+    else
+    {
+        run(R, ui->heading, 16, 64, 316, 86, 80, MC_F_HEAD, 16, MC_AL_LEFT, INK, 0);
+        run(R, ui->head_right, 300, 66, 404, 86, 80, MC_F_SMALL, 10, MC_AL_RIGHT, DIM, 0);
+    }
+    for (w = W_SEARCH; w < W_COUNT; w++)
+    {
+        k = &kRects[w];
+        if (w == W_HEADING || w == W_LIST || w == W_LCD || w == W_DETAILS
+            || w == W_SOURCE || w == W_SUB || !mc_ui_shown(ui, w)) continue;
+        en = (ui->flags[w] & MC_WF_ENABLED) != 0;
+        grey(en, &v);
+        run(R, kLabels[w], k->l + 4, k->t, k->r - 4, k->b, k->t + 16, MC_F_BTN, 12,
+            MC_AL_CENTER, v, v, v, 0);
+    }
+    /* list: column header, rows */
+    run(R, "Title", 26, 89, 250, 108, 103, MC_F_SMALL, 9, MC_AL_LEFT, DIM, 0);
+    run(R, "Length", 250, 89, 290, 108, 103, MC_F_SMALL, 9, MC_AL_RIGHT, DIM, 0);
+    run(R, "On this Mac", 316, 89, 388, 108, 103, MC_F_SMALL, 9, MC_AL_LEFT, DIM, 0);
+    en = (ui->flags[W_LIST] & MC_WF_ENABLED) != 0;
+    if (ui->nrows == 0)
+        run(R, ui->list_hint, LIST_IN_L, LIST_IN_T, LIST_IN_R - SCROLL_W, LIST_IN_B,
+            (LIST_IN_T + LIST_IN_B) / 2 + 4, MC_F_UI, 12, MC_AL_CENTER, DIS, 0);
+    for (i = ui->top; i < ui->nrows && i < ui->top + MC_LIST_ROWS; i++)
+    {
+        int hi = (i == ui->sel) && ui->active && en;
+        int tv = hi ? 255 : (ui->active ? 30 : 90);
+        int sv = hi ? 236 : (ui->active ? 85 : 130);
+        const McRow *row = &ui->rows[i];
+        const char *d = row->dur[0] ? row->dur
+                      : (ui->screen != MC_SCR_FILES && ui->cols && row->size[0]) ? row->size
+                      : "\320";                     /* MacRoman en dash */
+        mc_ui_row_rect(ui, i, &r);
+        if (!mc_rect_sect(&r, R->clip, &o)) continue;
+        run(R, row->text, 26, r.t, 252, r.b, r.t + 15, MC_F_UI, 12, MC_AL_LEFT, tv, tv, tv, 0);
+        run(R, d, 254, r.t, 290, r.b, r.t + 15, MC_F_SMALL, 10, MC_AL_RIGHT, sv, sv, sv, 0);
+        if (mc_ui_row_dot(row))
+            run(R, mc_ui_row_mark(row), 316, r.t, 386, r.b, r.t + 15, MC_F_SMALL, 10,
+                MC_AL_LEFT, tv, tv, tv, 0);
+    }
+    /* details panel */
+    if (ui->det_title[0] == 0)
+    {
+        run(R, "Nothing selected", 420, 220, 620, 240, 236, MC_F_HEAD, 14, MC_AL_CENTER, DIM, 0);
+        run(R, "Posters and details for", 420, 244, 620, 258, 254, MC_F_SMALL, 10, MC_AL_CENTER, DIS, 0);
+        run(R, "the selected film appear here.", 420, 258, 620, 272, 268, MC_F_SMALL, 10, MC_AL_CENTER, DIS, 0);
+    }
+    else
+    {
+        McRect p;
+        mc_ui_poster_rect(&p);
+        if (ui->poster == MC_PST_LOADING)
+            run(R, "Loading poster\311", p.l, p.b - 24, p.r, p.b - 10, p.b - 14, MC_F_SMALL, 9,
+                MC_AL_CENTER, 187, 187, 182, 0);
+        run(R, ui->det_title, 436, 218, 604, 238, 232, MC_F_HEAD, 14, MC_AL_LEFT, INK, 0);
+        run(R, ui->det_meta1, 436, 240, 604, 254, 250, MC_F_SMALL, 10, MC_AL_LEFT, INK, 0);
+        run(R, ui->det_meta2, 436, 254, 604, 268, 264, MC_F_SMALL, 10, MC_AL_LEFT, INK, 0);
+        run(R, ui->det_desc[0], 436, 272, 604, 286, 282, MC_F_SMALL, 10, MC_AL_LEFT, DIM, 0);
+        run(R, ui->det_desc[1], 436, 286, 604, 300, 296, MC_F_SMALL, 10, MC_AL_LEFT, DIM, 0);
+        run(R, ui->det_mark, 450, 306, 612, 322, 318, MC_F_SMALL, 10, MC_AL_LEFT, INK, 0);
+    }
+    /* LCD: Monaco 12 status + rate, Geneva hint (never below 9 pt) */
+    tl = ui->glyph != MC_GLYPH_NONE ? 46 : 32;
+    if (ui->glyph == MC_GLYPH_WARN || ui->glyph == MC_GLYPH_ERROR)
+        run(R, "!", 24, 349, 40, 365, 361, MC_F_LCDB, 11, MC_AL_CENTER, 255, 255, 255, 0);
+    run(R, ui->lcd_head, tl, 348, ui->lcd_right[0] ? 504 : 608, 366, 362, MC_F_MONO, 12,
+        MC_AL_LEFT, 36, 54, 26, 0);
+    run(R, ui->lcd_right, 504, 348, 608, 366, 362, MC_F_MONO, 12, MC_AL_RIGHT, 36, 54, 26, 0);
+    {
+        const char *h = ui->lcd_hint[0] ? ui->lcd_hint : ui->lcd_detail;
+        if (ui->progress >= 0)
+            run(R, h, 32, 384, 608, 397, 394, MC_F_SMALL, 9, MC_AL_LEFT, 62, 94, 42, 0);
+        else
+            run(R, h, tl, 370, 608, 386, 382, MC_F_SMALL, 10, MC_AL_LEFT, 62, 94, 42, 0);
+        if (R->n > 0 && h[0] && strcmp(R->out[R->n - 1].text, h) == 0)
+            R->out[R->n - 1].trunc = MC_TR_MIDDLE;
+    }
+    return R->n;
+}
+
 int mc_ui_runs(const McUi *ui, const McRect *clip, McRun *out, int max)
 {
     Runs R;
     int  w, v, i, en;
     McRect r, o;
     R.out = out; R.n = 0; R.max = max; R.clip = clip;
+    if (gV10) return runs10(ui, &R);
 
     /* title strip */
     run(&R, kLabels[W_TITLE], 44, 0, 436, MC_TITLE_H, 17, MC_F_TITLE, 16,

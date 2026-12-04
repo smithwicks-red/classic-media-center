@@ -186,6 +186,7 @@ static int PT_SearchReq(const McProvider *p, const char *terms, int scope,
 static struct
 {
     char uuid[48], url[MC_URLMAX > 300 ? 300 : MC_URLMAX], ahost[MCPT_HOSTMAX];
+    char thumb[MC_THUMBMAX];   /* (1.0) thumbnailUrl, else thumbnailPath */
     char title[MC_TITLEMAX], acc[MC_AUTHMAX], chan[MC_AUTHMAX];
     long dur;
     int  nsfw, live, urlBad;
@@ -228,12 +229,18 @@ static void search_cb(void *user, const McJson *j, int kind, const char *val,
             Cpy(s->tmp.title, gH.title[0] ? gH.title : gH.uuid, MC_TITLEMAX);
             Cpy(s->tmp.author, gH.acc[0] ? gH.acc : gH.chan, MC_AUTHMAX);
             s->tmp.dur_s = gH.dur;
+            Cpy(s->tmp.thumb, gH.thumb, MC_THUMBMAX);      /* (1.0) */
             s->hits[s->count++] = s->tmp;
             return;
         }
         if (kind == MC_J_STR)
         {
             if (strcmp(j->key[2], "uuid") == 0) Cpy(gH.uuid, val, (long)sizeof gH.uuid);
+            else if (strcmp(j->key[2], "thumbnailUrl") == 0 && !j->truncated)
+                Cpy(gH.thumb, val, MC_THUMBMAX);           /* (1.0) poster */
+            else if (strcmp(j->key[2], "thumbnailPath") == 0 && !j->truncated
+                     && strncmp(gH.thumb, "http", 4) != 0)
+                Cpy(gH.thumb, val, MC_THUMBMAX);
             else if (strcmp(j->key[2], "name") == 0) Cpy(gH.title, val, MC_TITLEMAX);
             else if (strcmp(j->key[2], "url") == 0)
             {

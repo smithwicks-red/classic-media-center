@@ -26,12 +26,24 @@ typedef struct McOpts
     int smooth;         /* 1 = smooth first, 0 = sharp first            */
     int skip_never;     /* 1 = decoder_skip=never, 0 = auto             */
     int hint_shown;     /* 1 = the G4-on-G3 hint was shown before       */
+    /* (1.0) the Preferences window (the checkboxes left the main window) */
+    int dl_first;       /* download_first=on|off   (default off)        */
+    int insecure;       /* skip_cert_checks=on|off (default off)        */
+    int posters;        /* posters=on|off          (default on)         */
+    char dlfolder[256]; /* downloads_folder=<HFS path>; "" = default
+                           "Media Center Downloads" beside the app      */
 } McOpts;
 
 void mo_defaults(McOpts *o, int variant_g3);
 /* the 0.8 lines for the prefs file (not the source=/sub= lines). Empty
    string when everything is at its default. Returns the length. */
 long mo_prefs_text(const McOpts *o, int variant_g3, char *out, long outMax);
+/* (1.0) the 1.0 lines, appended by the app after mo_prefs_text's:
+   download_first=, skip_cert_checks=, posters= (always written) and
+   downloads_folder= (only when set). A 0.8 file has none of them: every
+   1.0 option then keeps its default, and a 0.8 build reading a 1.0 file
+   ignores them (unknown keys). Returns the length; "" if it won't fit */
+long mo_prefs10_text(const McOpts *o, char *out, long outMax);
 /* every line of text (CR/LF/CRLF); unknown lines and keys are ignored.
    Returns how many lines were used. */
 int  mo_prefs_apply(McOpts *o, const char *text);
@@ -46,7 +58,7 @@ int  mo_smooth_active(const McOpts *o, int variant_g3, int cpu_g3);
 #define MCV_NOTE_G4_ON_G3  2   /* G4 build on a G3: one-time hint          */
 /* has_altivec: Gestalt 'ppcf' bit 4 (gestaltPowerPCHasVectorInstructions) */
 int  mcv_note(int variant_g3, int cpu_g3, int has_altivec);
-/* "0.8 G4" / "0.8 G3" / "0.8 G3 (G3 build on a G4)" */
+/* "1.0 G4" / "1.0 G3" / "1.0 G3 (G3 build on a G4)" */
 void mcv_banner(int variant_g3, int cpu_g3, int has_altivec, char *out, long outMax);
 /* the one-time hint (G4 build on a G3), a status/LCD line, not an alert */
 #define MCV_HINT_G4_ON_G3 "This is the G4 build; the G3 build plays better on this Mac."

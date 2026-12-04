@@ -132,7 +132,8 @@ static const char *const kScene[MC_DEMO_SCENES] =
 {
     "1_search", "2_results", "2b_results_play_pressed", "3_files",
     "4_download", "5_confirm", "5b_error", "6_streaming", "6b_quit_warning", "7_inactive",
-    "8_youtube_results", "9_collections_browse", "10_nasa_results", "11_youtube_search"
+    "8_youtube_results", "9_collections_browse", "10_nasa_results", "11_youtube_search",
+    "20_v10_ia_files", "21_v10_youtube", "22_v10_idle", "23_v10_marks"
 };
 
 /* (0.7) source scenes: placeholder rows (title, who, length) */
@@ -196,10 +197,155 @@ static void src_rows(McUi *ui, const DemoRow *r, int n, int cols)
     ui->focus = MC_FOC_LIST;
 }
 
+/* ---------------- (1.0) the 640x460 scenes (D1 mock-ups) ---------------- */
+typedef struct { const char *t, *d; int dot, note; const char *mark; } V10Row;
+static const V10Row kV10Ia[] =
+{
+    { "The Cage (pilot, colour print)", "63:40", MC_DOT_OK, 0, "plays now" },
+    { "1x01 - The Man Trap", "50:12", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "1x02 - Charlie X", "50:18", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "1x03 - Where No Man Has Gone Before", "50:20", MC_DOT_OK, MC_NOTE_STUTTER, "plays now" },
+    { "1x04 - The Naked Time", "", MC_DOT_OK, MC_NOTE_HEAVY, "plays now" },
+    { "1x05 - The Enemy Within", "50:31", MC_DOT_NO, 0, "will not play" },
+    { "1x06 - Mudd's Women", "50:47", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "1x07 - What Are Little Girls Made Of?", "50:05", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "1x08 - Miri", "50:22", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "1x09 - Dagger of the Mind", "50:57", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "1x10 - The Corbomite Maneuver", "50:30", MC_DOT_OK_GUESS, 0, "plays now?" }
+};
+static const V10Row kV10Yt[] =
+{
+    { "Apollo 11 launch, restored 4K to 360p", "8:14", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "Eagle has landed: the full descent", "12:03", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "Lunar module descent, colour film", "4:55", MC_DOT_OK, 0, "plays now" },
+    { "Armstrong's first step, remastered", "3:21", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "Splashdown and recovery (1969)", "21:40", MC_DOT_OK_GUESS, MC_NOTE_STUTTER, "plays now?" },
+    { "Mission control audio, 6 hours", "6:02:11", MC_DOT_OK_GUESS, 0, "plays now?" }
+};
+
+/* a synthetic 168x112 poster (host demo only): sky gradient, horizon, a
+   bright disc; deterministic integer maths */
+static unsigned char gDemoPoster[MC_POSTER_W * MC_POSTER_H * 4];
+static const unsigned char *demo_poster(void)
+{
+    int x, y;
+    for (y = 0; y < MC_POSTER_H; y++)
+        for (x = 0; x < MC_POSTER_W; x++)
+        {
+            unsigned char *p = gDemoPoster + ((long)y * MC_POSTER_W + x) * 4;
+            long dx = x - 120, dy = y - 34;
+            int r, g, b;
+            if (dx * dx + dy * dy < 196) { r = 250; g = 236; b = 190; }
+            else if (y < 76) { r = 40 + y; g = 60 + y; b = 120 + y; }
+            else { r = 70 - (y - 76); g = 64 - (y - 76) / 2; b = 50; }
+            if (x < 12 || x >= MC_POSTER_W - 12) { r = g = b = 30; }   /* letterbox */
+            p[0] = 0; p[1] = (unsigned char)r; p[2] = (unsigned char)g; p[3] = (unsigned char)b;
+        }
+    return gDemoPoster;
+}
+
+static void v10_rows(McUi *ui, const V10Row *r, int n, int screen)
+{
+    int i;
+    ui->screen = screen;
+    for (i = 0; i < n; i++)
+    {
+        McRow *w = &ui->rows[i];
+        cpy(w->text, r[i].t, sizeof w->text);
+        cpy(w->dur, r[i].d, sizeof w->dur);
+        cpy(w->mark, r[i].mark, sizeof w->mark);
+        w->dot = (unsigned char)r[i].dot;
+        w->note = (unsigned char)r[i].note;
+    }
+    ui->nrows = n;
+    ui->focus = MC_FOC_LIST;
+}
+
+static void v10_scene(int k, McUi *ui)
+{
+    cpy(ui->src_label, k == 15 ? "YouTube" : "Internet Archive", sizeof ui->src_label);
+    switch (k)
+    {
+    case 14:
+        cpy(ui->field, "star trek", sizeof ui->field);
+        cpy(ui->heading, "Star Trek: The Original Series", sizeof ui->heading);
+        cpy(ui->head_right, "50 video files", sizeof ui->head_right);
+        v10_rows(ui, kV10Ia, (int)(sizeof kV10Ia / sizeof kV10Ia[0]), MC_SCR_FILES);
+        ui->nrows = 50;
+        { int i; for (i = 11; i < 50; i++) { sprintf(ui->rows[i].text, "1x%02d", i); ui->rows[i].dot = MC_DOT_OK_GUESS; cpy(ui->rows[i].mark, "plays now?", sizeof ui->rows[i].mark); } }
+        ui->sel = 0;
+        ui->busy = 0; ui->serving = 1;
+        cpy(ui->det_title, "The Cage", sizeof ui->det_title);
+        cpy(ui->det_meta1, "1965 \341 63:40 \341 640x480", sizeof ui->det_meta1);
+        cpy(ui->det_meta2, "H.264 High \341 376 MB", sizeof ui->det_meta2);
+        mc_ui_wrap2("The first pilot, with Jeffrey Hunter as Captain Pike; unaired until 1988. Colour print.",
+                    38, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+        cpy(ui->det_mark, "plays now on this G4", sizeof ui->det_mark);
+        ui->det_dot = MC_DOT_OK;
+        ui->poster = MC_PST_IMAGE;
+        ui->poster_xrgb = demo_poster();
+        lcd(ui, "Streaming over the secure proxy \341 buffering 64%", "", "426 KB/s", 640, 0);
+        cpy(ui->lcd_hint, "The Cage \341 23.5 of 36.7 MB buffered \341 Stop or Command-period cancels",
+            sizeof ui->lcd_hint);
+        break;
+    case 15:
+        cpy(ui->field, "apollo 11 restored", sizeof ui->field);
+        cpy(ui->heading, "YouTube: \322apollo 11 restored\323", sizeof ui->heading);
+        cpy(ui->head_right, "20 results \341 page 1", sizeof ui->head_right);
+        v10_rows(ui, kV10Yt, (int)(sizeof kV10Yt / sizeof kV10Yt[0]), MC_SCR_RESULTS);
+        ui->cols = 1;
+        ui->more_avail = 1;
+        ui->sel = 2;
+        cpy(ui->det_title, "Lunar module descent, colour film", sizeof ui->det_title);
+        cpy(ui->det_meta1, "2019 \341 4:55 \341 640x360", sizeof ui->det_meta1);
+        cpy(ui->det_meta2, "H.264 Baseline \341 18 MB", sizeof ui->det_meta2);
+        mc_ui_wrap2("Sixteen-millimetre footage from the descent camera, cleaned and re-timed.",
+                    38, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+        cpy(ui->det_mark, "plays now on this G4", sizeof ui->det_mark);
+        ui->det_dot = MC_DOT_OK;
+        ui->poster = MC_PST_LOADING;
+        ui->poster_prog = 200;
+        lcd(ui, "Ready \341 20 results from YouTube (via proxy)", "", "", -1, 0);
+        cpy(ui->lcd_hint, "Return plays the selection \341 Command-] shows more results", sizeof ui->lcd_hint);
+        break;
+    case 16:
+        cpy(ui->placeholder, "Search Internet Archive", sizeof ui->placeholder);
+        cpy(ui->heading, "Classic Media Center", sizeof ui->heading);
+        cpy(ui->list_hint, "Type a title, then press Return.", sizeof ui->list_hint);
+        lcd(ui, "Ready.", "", "", -1, 0);
+        cpy(ui->lcd_hint, "Type a search above. Options \310 Download First helps on slow links.",
+            sizeof ui->lcd_hint);
+        break;
+    default:                    /* 17: every mark, G3 build, inactive poster off */
+        cpy(ui->heading, "Marks on a G3", sizeof ui->heading);
+        cpy(ui->head_right, "11 video files", sizeof ui->head_right);
+        v10_rows(ui, kV10Ia, (int)(sizeof kV10Ia / sizeof kV10Ia[0]), MC_SCR_FILES);
+        ui->sel = 3;
+        cpy(ui->det_title, "1x03 - Where No Man Has Gone Before", sizeof ui->det_title);
+        cpy(ui->det_meta1, "1966 \341 50:20 \341 640x480", sizeof ui->det_meta1);
+        cpy(ui->det_meta2, "H.264 Baseline \341 290 MB", sizeof ui->det_meta2);
+        cpy(ui->det_mark, "may stutter on this G3", sizeof ui->det_mark);
+        ui->det_dot = MC_DOT_WARN;
+        ui->poster = MC_PST_FALLBACK;
+        lcd(ui, "Predicted 12.2 fps painted of 29.97 on this G3 (500 MHz)", "", "", -1, MC_GLYPH_WARN);
+        cpy(ui->lcd_hint, "Try a 320x240 file, or Download First.", sizeof ui->lcd_hint);
+        break;
+    }
+}
+
 int mc_demo_scene(int k, McUi *ui)
 {
     if (k < 0 || k >= MC_DEMO_SCENES) return -1;
+    mc_ui_layout(k >= MC_DEMO_V10_FIRST);
     mc_ui_init(ui);
+    if (k >= MC_DEMO_V10_FIRST)
+    {
+        ui->draw_field_text = 1;
+        v10_scene(k, ui);
+        mc_ui_sync(ui);
+        mc_ui_dirty_all(ui);
+        return 0;
+    }
     ui->draw_field_text = 1;
     switch (k)
     {
