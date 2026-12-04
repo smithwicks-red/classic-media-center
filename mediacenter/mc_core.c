@@ -1827,9 +1827,11 @@ long mc_dur_parse(const char *s)
     if (*s == '(') { while (*s && *s != ')') s++; if (*s == ')') s++; }
     while (*s == ' ') s++;
     if (*s != 0) return -1;
-    if (n == 1) return part[0];
-    if (n == 2) return part[1] < 60 ? part[0] * 60L + part[1] : -1;
-    return (part[1] < 60 && part[2] < 60) ? part[0] * 3600L + part[1] * 60L + part[2] : -1;
+    /* (F10 R10#11) capped: plain seconds <= 359999; m:s minutes <= 5999;
+       h:m:s hours <= 99; minutes/seconds < 60 (no 32-bit overflow) */
+    if (n == 1) return part[0] <= 359999L ? part[0] : -1;
+    if (n == 2) return (part[1] < 60 && part[0] <= 5999L) ? part[0] * 60L + part[1] : -1;
+    return (part[0] <= 99L && part[1] < 60 && part[2] < 60) ? part[0] * 3600L + part[1] * 60L + part[2] : -1;
 }
 
 void mc_dur_fmt(long s, char *out)      /* D1: "63:40"; from 100 min h:mm:ss */
@@ -1837,6 +1839,12 @@ void mc_dur_fmt(long s, char *out)      /* D1: "63:40"; from 100 min h:mm:ss */
     if (s <= 0) { out[0] = 0; return; }
     if (s >= 6000L) sprintf(out, "%ld:%02ld:%02ld", s / 3600L, (s / 60L) % 60L, s % 60L);
     else sprintf(out, "%ld:%02ld", s / 60L, s % 60L);
+}
+
+void mc_dur_or_dash(long s, char *out)
+{
+    if (s <= 0) { out[0] = '\320'; out[1] = 0; return; }
+    mc_dur_fmt(s, out);
 }
 
 long mc_dur_nasa_meta(const char *json)

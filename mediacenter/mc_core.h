@@ -538,6 +538,8 @@ int mc_avc_verdict_at(const McAvcInfo *info, int found, int level,
 long mc_dur_parse(const char *s);
 /* "m:ss" or "h:mm:ss"; s <= 0 -> "" (the list then shows an en dash) */
 void mc_dur_fmt(long s, char *out);
+/* (F10 R10#16) like mc_dur_fmt, but "\320" (MacRoman en dash) while unknown (s <= 0) */
+void mc_dur_or_dash(long s, char *out);
 /* NASA metadata.json: the first of "QuickTime:Duration",
    "Composite:Duration", "Video:Duration" that parses; -1 = none */
 long mc_dur_nasa_meta(const char *json);

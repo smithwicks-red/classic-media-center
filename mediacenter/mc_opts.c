@@ -16,7 +16,34 @@ void mo_defaults(McOpts *o, int variant_g3)
     o->insecure = 0;
     o->posters = 1;
     o->dlfolder[0] = 0;
+    o->dlref = 0; o->dlvref = 0; o->dldir = 0L;
 }
+
+int mo_dlfolder_valid(const char *path)
+{
+    const char *c;
+    if (path == NULL || strlen(path) > 255) return 0;
+    c = strchr(path, ':');
+    if (c == NULL || c == path) return 0;                  /* no volume name */
+    if (strchr(path, '\015') != NULL || strchr(path, '\012') != NULL) return 0;
+    return 1;
+}
+
+int mo_dlfolder_resolve(McOpts *o, int (*resolve)(void *ref, const char *path, short *vref, long *dir), void *ref)
+{
+    short v = 0; long d = 0;
+    o->dlref = 0;
+    if (o->dlfolder[0] == 0) return 0;
+    if (mo_dlfolder_valid(o->dlfolder) && resolve != NULL && resolve(ref, o->dlfolder, &v, &d) == 0)
+    {
+        o->dlref = 1; o->dlvref = v; o->dldir = d;
+        return 1;
+    }
+    o->dlfolder[0] = 0;
+    return -1;
+}
+
+int mo_choose_allowed(int busy, int streaming) { return !busy && !streaming; }
 
 long mo_prefs10_text(const McOpts *o, char *out, long outMax)
 {
@@ -25,8 +52,7 @@ long mo_prefs10_text(const McOpts *o, char *out, long outMax)
     strcat(t, o->dl_first ? "download_first=on\015" : "download_first=off\015");
     strcat(t, o->insecure ? "skip_cert_checks=on\015" : "skip_cert_checks=off\015");
     strcat(t, o->posters ? "posters=on\015" : "posters=off\015");
-    if (o->dlfolder[0] && strlen(o->dlfolder) < 255 && strchr(o->dlfolder, '\015') == NULL
-        && strchr(o->dlfolder, '\012') == NULL)
+    if (o->dlfolder[0] && mo_dlfolder_valid(o->dlfolder))
     {
         strcat(t, "downloads_folder=");
         strcat(t, o->dlfolder);
@@ -102,9 +128,12 @@ static int OneLine(McOpts *o, const char *l, long n)
     else if (Eq(l, k, "posters")) return OnOff(v, vn, &o->posters);
     else if (Eq(l, k, "downloads_folder"))
     {
-        if (vn <= 0 || vn >= (long)sizeof o->dlfolder) return 0;
-        memcpy(o->dlfolder, v, (size_t)vn);
-        o->dlfolder[vn] = 0;
+        char tmp[256];
+        if (vn <= 0 || vn >= (long)sizeof tmp) return 0;
+        memcpy(tmp, v, (size_t)vn);
+        tmp[vn] = 0;
+        if (!mo_dlfolder_valid(tmp)) return 0;      /* (F10) no volume-less paths */
+        strcpy(o->dlfolder, tmp);
         return 1;
     }
     return 0;

@@ -3,6 +3,7 @@
 */
 #include <string.h>
 #include "mc_poster.h"
+#include "mc_core.h"
 
 static void scpy(char *d, const char *s, long n)
 {
@@ -67,6 +68,7 @@ static void retarget(McPoster *p, unsigned long now)
     int i;
     p->img = NULL;
     p->since = now;
+    p->tries = 0;
     if (!p->enabled || p->want[0] == 0) { p->state = p->want[0] ? MPO_FALLBACK : MPO_IDLE; return; }
     i = lookup(p, p->want);
     if (i >= 0) { p->img = p->c[i].img; p->state = MPO_SHOWN; p->hits++; return; }
@@ -110,6 +112,20 @@ void mpo_set_blocked(McPoster *p, int on, unsigned long now)
         p->state = MPO_SETTLING;
         p->since = now;
     }
+}
+
+void mpo_cancelled(McPoster *p, unsigned long now)
+{
+    if (p->state != MPO_FETCHING) return;
+    p->cancels++;
+    if (++p->tries >= MPO_RETRIES) { p->fails++; p->state = MPO_FALLBACK; return; }
+    p->state = p->blocked ? MPO_BLOCKED : MPO_SETTLING;
+    p->since = now;
+}
+
+int mpo_block_wanted(int busy, int streaming, int film_playing)
+{
+    return busy != 0 || streaming != 0 || film_playing != 0;
 }
 
 void mpo_idle(McPoster *p, unsigned long now)
@@ -230,4 +246,26 @@ int mpo_url_nasa(const char *nasa_id, const char *link, char *out, long max)
         { if (max > 0) out[0] = 0; return -1; }
         return join(out, max, u, "", "");
     }
+}
+
+/* ---- (F10 R10#16) NASA duration ---- */
+int mpo_url_nasa_meta(const char *nasa_id, char *out, long max)
+{
+    if (max > 0) out[0] = 0;
+    if (nasa_id == NULL || !safe(nasa_id, "-_.") || strlen(nasa_id) * 2 + 64 >= (size_t)MPO_URLMAX) return -1;
+    return join(out, max, "https://images-assets.nasa.gov/video/", nasa_id, "/metadata.json");
+}
+
+void *mpo_dur_img(long seconds) { return (void *)(unsigned long)(seconds + 1L); }
+long  mpo_dur_of(const void *img) { return img == NULL ? 0L : (long)((unsigned long)img - 1UL); }
+
+int mpo_dur_decode(const unsigned char *data, long n, void **img)
+{
+    long d;
+    *img = NULL;
+    if (data == NULL || n <= 0 || data[n] != 0) return -1;
+    d = mc_dur_nasa_meta((const char *)data);
+    if (d <= 0) return -1;
+    *img = mpo_dur_img(d);
+    return 0;
 }

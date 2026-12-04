@@ -242,9 +242,11 @@ static void search_cb(void *user, const McJson *j, int kind, const char *val,
         if (kind == MC_J_STR)
         {
             if (strcmp(j->key[2], "uuid") == 0) Cpy(gH.uuid, val, (long)sizeof gH.uuid);
-            else if (strcmp(j->key[2], "thumbnailUrl") == 0 && !j->truncated)
+            else if (strcmp(j->key[2], "thumbnailUrl") == 0 && !j->truncated
+                     && strlen(val) < (size_t)MC_THUMBMAX)   /* (F10 R10#12) too long: dropped */
                 Cpy(gH.thumb, val, MC_THUMBMAX);           /* (1.0) poster */
             else if (strcmp(j->key[2], "thumbnailPath") == 0 && !j->truncated
+                     && strlen(val) < (size_t)MC_THUMBMAX
                      && strncmp(gH.thumb, "http", 4) != 0)
                 Cpy(gH.thumb, val, MC_THUMBMAX);
             else if (strcmp(j->key[2], "name") == 0) Cpy(gH.title, val, MC_TITLEMAX);

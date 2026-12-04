@@ -77,4 +77,52 @@ void GlobalToLocal(Point *p);
 short FindWindow(Point p, WindowPtr *w);
 Boolean TrackGoAway(WindowPtr w, Point p);
 void DragWindow(WindowPtr w, Point p, const Rect *bounds);
+/* (F10) stub gaps found when step 4 started counting implicit declarations:
+   prototypes as in Universal Interfaces 3.4.1 */
+#ifndef updateMask
+#define updateMask 64
+#endif
+#define activMask 256
+#define osMask 0x8000
+#define highLevelEventMask 0x0400
+Handle NewHandle(Size byteCount);
+Handle TempNewHandle(Size logicalSize, OSErr *resultCode);
+void   DisposeHandle(Handle h);
+Size   GetHandleSize(Handle h);
+void   SetHandleSize(Handle h, Size newSize);
+OSErr  PtrAndHand(const void *ptr1, Handle hand2, long size);
+void   UnlockPixels(PixMapHandle pm);
+void   DrawString(ConstStr255Param s);
+short  StringWidth(ConstStr255Param s);
+OSErr  SetDialogCancelItem(DialogPtr theDialog, short newItem);
+void   HideDialogItem(DialogPtr theDialog, short itemNo);
+void   HiliteControl(ControlHandle theControl, short hiliteState);
+short  GetControlValue(ControlHandle theControl);
+void   SetControlValue(ControlHandle theControl, short newValue);
+void   GetDialogItemText(Handle item, Str255 text);
+void   SetDialogItemText(Handle item, ConstStr255Param text);
+void   SelectDialogItemText(DialogPtr theDialog, short itemNo, short strtSel, short endSel);
+void   DialogCut(DialogPtr theDialog);
+void   DialogCopy(DialogPtr theDialog);
+void   DialogPaste(DialogPtr theDialog);
+void   UpdateDialog(DialogPtr theDialog, RgnHandle updateRgn);
+void   FrameRoundRect(const Rect *r, short ovalWidth, short ovalHeight);
+void   InsetRect(Rect *r, short dh, short dv);
+void   PenNormal(void);
+void   PenSize(short width, short height);
+void   TETextBox(const void *text, long length, const Rect *box, short just);
+OSErr  AEPutPtr(AEDescList *theAEDescList, long index, DescType typeCode, const void *dataPtr, Size dataSize);
+OSErr  NewAlias(const FSSpec *fromFile, const FSSpec *target, AliasHandle *alias);
+long   GetComponentVersion(ComponentInstance ci);
+void   LActivate(Boolean act, ListHandle lHandle);
+short  LAddRow(short count, short rowNum, ListHandle lHandle);
+void   LAutoScroll(ListHandle lHandle);
+Boolean LClick(Point pt, short modifiers, ListHandle lHandle);
+void   LDelRow(short count, short rowNum, ListHandle lHandle);
+void   LDispose(ListHandle lHandle);
+Boolean LGetSelect(Boolean next, Cell *theCell, ListHandle lHandle);
+void   LSetCell(const void *dataPtr, short dataLen, Cell theCell, ListHandle lHandle);
+void   LSetDrawingMode(Boolean drawIt, ListHandle lHandle);
+void   LSetSelect(Boolean setIt, Cell theCell, ListHandle lHandle);
+void   LUpdate(RgnHandle theRgn, ListHandle lHandle);
 #endif

@@ -347,6 +347,29 @@ int main(int argc, char **argv)
     printf("  longhost item r=%d nfiles=%d\n", r, gM.nfiles);
     CHECK(gM.nfiles == 0);
 
+    /* (F10 R10#12) a thumbnailUrl that does not fit McHit.thumb is dropped, thumbnailPath is used */
+    {
+        static char js[1200];
+        char pad[201];
+        memset(pad, 'a', 200); pad[200] = 0;
+        sprintf(js, "{\"total\":1,\"data\":[{\"uuid\":\"4ba21e69-2813-4242-b792-1f0301b2350c\","
+                "\"name\":\"Long thumb\",\"url\":\"https://vod.example/w/abc\",\"duration\":60,"
+                "\"thumbnailUrl\":\"https://vod.example/lazy-static/thumbnails/%s.jpg\","
+                "\"thumbnailPath\":\"/lazy-static/thumbnails/ok.jpg\","
+                "\"account\":{\"name\":\"a\",\"host\":\"vod.example\"}}]}", pad);
+        r = ViaSearch(pt, js, (long)strlen(js), &gS);
+        printf("  longthumb r=%d count=%d thumb=\"%s\"\n", r, gS.count, gS.count > 0 ? mcpt_thumb(0) : "");
+        CHECK(gS.count == 1);
+        CHECK(gS.count == 1 && strcmp(mcpt_thumb(0), "/lazy-static/thumbnails/ok.jpg") == 0);
+        sprintf(js, "{\"total\":1,\"data\":[{\"uuid\":\"4ba21e69-2813-4242-b792-1f0301b2350c\","
+                "\"name\":\"Short thumb\",\"url\":\"https://vod.example/w/abc\",\"duration\":60,"
+                "\"thumbnailUrl\":\"https://vod.example/t/s.jpg\","
+                "\"thumbnailPath\":\"/lazy-static/thumbnails/ok.jpg\","
+                "\"account\":{\"name\":\"a\",\"host\":\"vod.example\"}}]}");
+        r = ViaSearch(pt, js, (long)strlen(js), &gS);
+        CHECK(gS.count == 1 && strcmp(mcpt_thumb(0), "https://vod.example/t/s.jpg") == 0);
+    }
+
     printf("mc_test07b: %d passed, %d failed\n", gPass, gFail);
     return gFail ? 1 : 0;
 }

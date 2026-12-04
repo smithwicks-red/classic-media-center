@@ -237,6 +237,7 @@ static McCtl      gCtl;
 static int        gHeadNext = 0;      /* next UIStatus = LCD headline    */
 static int        gSuspended = 0;
 /* (0.8) variant, options, screen depth */
+static int        gDlNote = 0;        /* (F10 R10#5) the Downloads folder was gone at launch */
 static McOpts     gOpts;              /* depth16 / smooth / skip / hint_shown */
 static McDepth    gDepth;
 static GDHandle   gDepthDev = NULL;   /* the device we switched          */
@@ -473,8 +474,10 @@ static void SetCheck(short item, int on)
 }
 
 /* the two checkboxes -> the fetch options */
+static void SyncVerdictDepth(void);               /* (F10 R10#6) */
 static void ReadOptions(void)
 {
+    SyncVerdictDepth();
     gEnv.force_download = GetCheck(kItemDlFirst);
     gEnv.insecure = GetCheck(kItemInsecure);
     mcs_set_insecure(gEnv.insecure);     /* (0.5s) proxy upstreams too */
@@ -669,6 +672,16 @@ static GDHandle DepthDeviceNow(void)
     SetRect(&r, tl.h, tl.v, br.h, br.v);
     gd = mdm_device_under(&r);
     return gd;
+}
+
+/* (F10 R10#6) the G3 verdicts assume the depth the film will actually play
+   at: Thousands when the switch is on and will happen, else the current one */
+static void SyncVerdictDepth(void)
+{
+    GDHandle dev = DepthDeviceNow();
+    short    cur = mdm_depth(dev);
+    int      has16 = (cur > MCD_DEPTH_TARGET) ? mdm_has(dev, MCD_DEPTH_TARGET) : 0;
+    mc_set_screen_depth(mcd_play_depth(gDepth.enabled && !gHook, (int)cur, has16));
 }
 
 static void DepthRedraw(void)
@@ -1156,10 +1169,13 @@ static void SelectRow(int row)
     LAutoScroll(gList);
 }
 
+static void DetailsReset(void);                /* (F10 R10#9) */
+
 static void FillResults(int select)
 {
     int  i;
     Cell c;
+    DetailsReset();
     if (gSkin)
     {
         mcu_set_confirm(&gCtl, 0);
@@ -1186,7 +1202,7 @@ static void SetFileRow(int i)
 {
     char row[200];
     Cell c;
-    if (gSkin) { mcu_update_file(&gCtl, &gMeta, i); return; }
+    if (gSkin) { DetailsReset(); mcu_update_file(&gCtl, &gMeta, i); return; }   /* (F10 R10#9) a probe changed the row */
     mc_file_row(&gMeta.files[i], row, (long)sizeof row);
     c.h = 0;
     c.v = (short)i;
@@ -1196,6 +1212,7 @@ static void SetFileRow(int i)
 static void FillFiles(void)
 {
     int i;
+    DetailsReset();
     if (gSkin)
     {
         mcu_set_confirm(&gCtl, 0);
@@ -2050,6 +2067,27 @@ static void SavePrefs(void)
     FSClose(ref);
 }
 
+/* (F10 R10#5) "Disk:Folder:" -> vRefNum + dirID (0 = it is a folder) */
+static int ResolveFolderCb(void *ref, const char *path, short *vref, long *dir)
+{
+    FSSpec     fs;
+    Str255     p;
+    CInfoPBRec pb;
+    (void)ref;
+    if (strlen(path) > 255) return -1;
+    CToPStr(path, p);
+    if (FSMakeFSSpec(0, 0, p, &fs) != noErr) return -1;
+    memset(&pb, 0, sizeof pb);
+    pb.dirInfo.ioNamePtr = fs.name;
+    pb.dirInfo.ioVRefNum = fs.vRefNum;
+    pb.dirInfo.ioDrDirID = fs.parID;
+    pb.dirInfo.ioFDirIndex = 0;
+    if (PBGetCatInfoSync(&pb) != noErr || (pb.dirInfo.ioFlAttrib & ioDirMask) == 0) return -1;
+    *vref = fs.vRefNum;
+    *dir = pb.dirInfo.ioDrDirID;
+    return 0;
+}
+
 static void LoadPrefs(void)
 {
     FSSpec app, spec;
@@ -2068,6 +2106,8 @@ static void LoadPrefs(void)
     if (n < 0) n = 0;
     text[n] = 0;
     (void)mo_prefs_apply(&gOpts, text);                      /* (0.8) */
+    gDlNote = mo_dlfolder_resolve(&gOpts, ResolveFolderCb, NULL) < 0;   /* (F10 R10#5) gone: the default */
+    gEnv.dl_set = gOpts.dlref; gEnv.dl_vref = gOpts.dlvref; gEnv.dl_dir = gOpts.dldir;
     if (mcp_prefs_apply(text) == 0)
     {
         sprintf(line, "Prefs: source %.40s%s%.60s.\n", mcp_current()->name,
@@ -2365,27 +2405,49 @@ static void SkinPopup(int w)
 #define kTextHelp   129            /* 'TEXT' 129: the Help text (optional)  */
 #define kPictAbout  200            /* 'PICT' 200: the About art (D3)        */
 
-static McPoster  gPoster;
+/* (F10) one poster-style job = the portable state machine + the shell's
+   running-fetch state. gPoJob = the poster; gMeJob = (R10#16) the NASA
+   duration (metadata.json), run by the same rules (settle, cancel, never
+   while a transfer/stream/our film is running) */
+typedef struct PoJob
+{
+    McPoster mp;
+    char     url[MPO_URLMAX];          /* the running fetch          */
+    int      run;                      /* 1 = PosterPump must fetch  */
+    int      cancel;                   /* reselected / blocked       */
+} PoJob;
+static PoJob     gPoJob, gMeJob;
+static PoJob    *gPoCur = NULL;            /* the job whose mcf_get runs */
+#define gPoster  (gPoJob.mp)
 static int       gPosterSel = -2;          /* row the panel shows        */
 static int       gPosterMode = -1;         /* gListMode of that row      */
-static char      gPosterUrl[MPO_URLMAX];   /* the running fetch          */
-static int       gPosterRun = 0;           /* 1 = PosterPump must fetch  */
-static int       gPosterCancel = 0;
-static Handle    gPosterData = NULL;       /* the answer, <= 64 KB       */
+static int       gMeRow = -1;              /* hit the duration job is for */
+static Handle    gPosterData = NULL;       /* the answer, <= 64 KB + 1   */
 static long      gPosterLen = 0;
 static short     gOptBase10 = 0;           /* first 1.0 item in Options  */
 
 /* ---- poster platform half ---- */
 static int PoStart(void *r, const char *url, long max)
 {
-    (void)r; (void)max;
-    if (strlen(url) >= sizeof gPosterUrl) return -1;
-    strcpy(gPosterUrl, url);
-    gPosterRun = 1;
-    gPosterCancel = 0;
+    PoJob *j = (PoJob *)r;
+    (void)max;
+    if (strlen(url) >= sizeof j->url) return -1;
+    strcpy(j->url, url);
+    j->run = 1;
+    j->cancel = 0;
     return 0;
 }
-static void PoCancel(void *r) { (void)r; gPosterCancel = 1; gPosterRun = 0; }
+static void PoCancel(void *r) { PoJob *j = (PoJob *)r; j->cancel = 1; j->run = 0; }
+
+/* (F10 R10#1) a local bounded copy (mc_copy is static in mc_core.c) */
+static void CopyTo(char *dst, const char *src, long max)
+{
+    long n = (long)strlen(src);
+    if (max <= 0) return;
+    if (n >= max) n = max - 1;
+    memcpy(dst, src, (size_t)n);
+    dst[n] = 0;
+}
 
 /* QuickTime GraphicsImporter from a handle data ref, drawn ONCE into a
    168x112 GWorld at screen depth (0), letterboxed on #1E1E1C */
@@ -2404,6 +2466,17 @@ static int PoDecode(void *r, const unsigned char *d, long n, void **img)
     *img = NULL;
     if (PtrToHand(d, &h, n) != noErr) return -1;
     if (PtrToHand(&h, &ref, (long)sizeof(Handle)) != noErr) { DisposeHandle(h); return -1; }
+    {   /* (F10 R10#10) data ref extension 'fnam' = "poster.jpg": QuickTime picks
+           the JPEG importer by the file name instead of trying every importer.
+           Any failure: back to the plain handle data ref (the 1.0 path). */
+        unsigned long ah[2];
+        Str255        nm;
+        CToPStr("poster.jpg", nm);
+        ah[0] = 8UL + (unsigned long)nm[0] + 1UL;
+        ah[1] = 0x666E616DUL;                          /* 'fnam' */
+        if (PtrAndHand(ah, ref, 8L) != noErr || PtrAndHand(nm, ref, (long)nm[0] + 1L) != noErr)
+            SetHandleSize(ref, (long)sizeof(Handle));
+    }
     if (GetGraphicsImporterForDataRef(ref, HandleDataHandlerSubType, &gi) == noErr && gi != NULL
         && GraphicsImportGetNaturalBounds(gi, &nat) == noErr)
     {
@@ -2442,42 +2515,94 @@ static void PoRelease(void *r, void *img) { (void)r; if (img != NULL) DisposeGWo
 static int PoBody(void *ref, const unsigned char *p, unsigned long n)
 {
     (void)ref;
-    if (gPosterCancel) return -1;
+    if (gPoCur->cancel) return -1;
     if (gPosterLen + (long)n > MPO_MAX_BYTES) { gPosterLen = MPO_MAX_BYTES + 1; return -1; }
     BlockMoveData(p, *gPosterData + gPosterLen, (long)n);
     gPosterLen += (long)n;
     return 0;
 }
 
-/* the poster fetch's idle: never hold the user up -- any pending click or
-   key ends the fetch (the event stays queued for the main loop) */
+/* (F10 R10#4) the fetch's idle: never freezes the app. Any pending click or
+   key ends the fetch (the event stays queued for the main loop; the job goes
+   back to SETTLING, mpo_cancelled); a film/transfer/stream starting ends it
+   too. Otherwise update / activate / os / Apple events are served like
+   CbIdle does, so the window repaints and QuickTime is polled. (The per-stage
+   timeout is McfEnv.timeout_ticks = MPO_STAGE_TICKS: the smallest hook.) */
 static int PoIdle(void *r, int busy)
 {
     EventRecord ev;
     (void)r; (void)busy;
-    if (gPosterCancel || gBusy || mcs_streaming()) return 1;
-    return EventAvail(mDownMask | keyDownMask, &ev) ? 1 : 0;
+    if (gPoCur->cancel || mpo_block_wanted(gBusy, mcs_streaming(), mcd_playing(&gDepth))) return 1;
+    if (EventAvail(mDownMask | keyDownMask | autoKeyMask, &ev)) return 1;
+    OSTLS_CollectEntropy();
+    (void)mcs_poll();
+    DepthBackgroundPoll();
+    if (WaitNextEvent(updateMask | activMask | osMask | highLevelEventMask, &ev, 0, NULL))
+        SkinBusyEvent(&ev);
+    mcu_idle(&gCtl, (unsigned long)TickCount());
+    SkinFlush();
+    return gPoCur->cancel;
 }
 
-/* from the idle path (SkinNull): one poster fetch, cooperative */
-static void PosterPump(void)
+/* one cooperative fetch of a job (the machine said "run") */
+static void PoRun(PoJob *j)
 {
     McfEnv e;
     int    rc;
-    mpo_set_blocked(&gPoster, gBusy || mcs_streaming(), TickCount());
-    mpo_idle(&gPoster, TickCount());
-    if (!gPosterRun) return;
-    gPosterRun = 0;
-    if (gPosterData == NULL) gPosterData = NewHandle(MPO_MAX_BYTES);
-    if (gPosterData == NULL) { mpo_done(&gPoster, 0, NULL, 0); return; }
+    if (gPosterData == NULL) gPosterData = NewHandle(MPO_MAX_BYTES + 1L);
+    if (gPosterData == NULL) { mpo_done(&j->mp, 0, NULL, 0); return; }
     gPosterLen = 0;
-    e = gEnv;                                  /* the app's env, quiet idle */
-    e.idle = PoIdle;
+    e = gEnv;                                  /* the app's env ... */
+    e.idle = PoIdle;                           /* ... with the quiet, event-serving idle */
+    e.timeout_ticks = MPO_STAGE_TICKS;         /* 8 s per stage, not 30 s */
+    gPoCur = j;
     HLock(gPosterData);
-    rc = mcf_get(&e, gPosterUrl, (HC_BodyProc)PoBody, NULL);
-    if (gPosterCancel || rc == MCF_ERR_CANCEL) { HUnlock(gPosterData); return; }  /* reselected */
-    mpo_done(&gPoster, rc == 0, (const unsigned char *)*gPosterData, gPosterLen);
+    rc = mcf_get(&e, j->url, (HC_BodyProc)PoBody, NULL);
+    gPoCur = NULL;
+    if (j->cancel) { HUnlock(gPosterData); return; }       /* reselected: the machine moved on */
+    if (rc == MCF_ERR_CANCEL)                              /* (F10 R10#2) a click/key/blocked: SETTLING again */
+    {
+        HUnlock(gPosterData);
+        mpo_cancelled(&j->mp, (unsigned long)TickCount());
+        return;
+    }
+    if (gPosterLen <= MPO_MAX_BYTES) (*gPosterData)[gPosterLen] = 0;      /* the metadata parser wants a C string */
+    mpo_done(&j->mp, rc == 0, (const unsigned char *)*gPosterData, gPosterLen);
     HUnlock(gPosterData);
+}
+
+/* (F10 R10#16) NASA: the duration of the selected row, once known */
+static int MeDecode(void *r, const unsigned char *d, long n, void **img) { (void)r; return mpo_dur_decode(d, n, img); }
+static void MeRelease(void *r, void *img) { (void)r; (void)img; }
+
+static void DurApply(void)
+{
+    McUi *ui = &gCtl.ui;
+    long  d;
+    if (mpo_state(&gMeJob.mp) != MPO_SHOWN || gListMode != 0) return;
+    if (gMeRow < 0 || gMeRow >= gSearch.count || gSearch.prov != MCP_ID_NASA) return;
+    d = mpo_dur_of(mpo_image(&gMeJob.mp));
+    if (d <= 0 || gSearch.hits[gMeRow].dur_s > 0) return;
+    gSearch.hits[gMeRow].dur_s = d;
+    if (gMeRow < ui->nrows) { mc_dur_fmt(d, ui->rows[gMeRow].size); mc_ui_dirty(ui, W_LIST); }
+    if (gMeRow == gPosterSel) { mc_meta_line1(0, d, 0, 0, ui->det_meta1, sizeof ui->det_meta1); mc_ui_dirty(ui, W_DETAILS); }
+}
+
+/* from the idle path (SkinNull): at most one fetch per pass */
+static void PosterPump(void)
+{
+    unsigned long now = (unsigned long)TickCount();
+    int           blocked = mpo_block_wanted(gBusy, mcs_streaming(), mcd_playing(&gDepth));  /* (F10 R10#3) */
+    int           st;
+    mpo_set_blocked(&gPoster, blocked, now);
+    mpo_set_blocked(&gMeJob.mp, blocked, now);
+    mpo_idle(&gPoster, now);
+    if (gPoJob.run) { gPoJob.run = 0; PoRun(&gPoJob); return; }
+    st = mpo_state(&gPoster);
+    if (st == MPO_SETTLING || st == MPO_FETCHING) return;   /* the poster first */
+    mpo_idle(&gMeJob.mp, now);
+    if (gMeJob.run) { gMeJob.run = 0; PoRun(&gMeJob); }
+    DurApply();
 }
 
 /* the poster URL of a row (the panel follows the selected row) */
@@ -2531,7 +2656,7 @@ static void DetailsSync(void)
     ui->det_dot = 0;
     if (row >= 0 && row < ui->nrows)
     {
-        mc_copy(ui->det_title, ui->rows[row].text, sizeof ui->det_title);
+        CopyTo(ui->det_title, ui->rows[row].text, (long)sizeof ui->det_title);
         if (gListMode == 1 && row < gMeta.nfiles)
         {
             const McFile *f = &gMeta.files[row];
@@ -2542,6 +2667,7 @@ static void DetailsSync(void)
         else if (row < gSearch.count)
         {
             mc_meta_line1(0, gSearch.hits[row].dur_s, 0, 0, ui->det_meta1, sizeof ui->det_meta1);
+            if (ui->det_meta1[0] == 0 && gSearch.prov == MCP_ID_NASA) mc_dur_or_dash(0L, ui->det_meta1);   /* (F10 R10#16) "-" until known */
             mc_ui_wrap2(gSearch.hits[row].author, 38, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         }
         dot = mc_ui_row_dot(&ui->rows[row]);
@@ -2554,6 +2680,29 @@ static void DetailsSync(void)
     }
     PosterUrlOf(row, u);
     mpo_select(&gPoster, row >= 0 ? u : "", TickCount());
+    u[0] = 0; gMeRow = -1;                     /* (F10 R10#16) NASA: the duration beside the poster */
+    if (gListMode == 0 && gSearch.prov == MCP_ID_NASA && row >= 0 && row < gSearch.count
+        && gSearch.hits[row].dur_s <= 0)
+    {
+        (void)mpo_url_nasa_meta(gSearch.hits[row].identifier, u, MPO_URLMAX);
+        gMeRow = row;
+    }
+    mpo_select(&gMeJob.mp, u, TickCount());
+    mc_ui_dirty(ui, W_DETAILS);
+}
+
+/* (F10 R10#9) forget what the panel shows: a new page, a new file list or a
+   probe that changed a row at the same index must not keep the stale
+   title, verdict or poster */
+static void DetailsReset(void)
+{
+    McUi *ui = &gCtl.ui;
+    gPosterSel = -2;
+    gMeRow = -1;
+    if (!gSkin) return;
+    ui->det_title[0] = ui->det_meta1[0] = ui->det_meta2[0] = 0;
+    ui->det_desc[0][0] = ui->det_desc[1][0] = ui->det_mark[0] = 0;
+    ui->det_dot = 0;
     mc_ui_dirty(ui, W_DETAILS);
 }
 
@@ -2585,10 +2734,14 @@ static void PosterBlit(void)
 static void PosterInit(void)
 {
     McPosterOps ops;
-    ops.ref = NULL; ops.start = PoStart; ops.cancel = PoCancel;
+    memset(&gPoJob, 0, sizeof gPoJob);
+    memset(&gMeJob, 0, sizeof gMeJob);
+    ops.ref = &gPoJob; ops.start = PoStart; ops.cancel = PoCancel;
     ops.decode = PoDecode; ops.release = PoRelease;
     mpo_init(&gPoster, &ops);
     mpo_enable(&gPoster, gOpts.posters);
+    ops.ref = &gMeJob; ops.decode = MeDecode; ops.release = MeRelease;   /* (F10 R10#16) */
+    mpo_init(&gMeJob.mp, &ops);
 }
 
 /* ---- Internet Config links ---- */
@@ -2613,19 +2766,26 @@ static void Opts10Apply(void)
 {
     gCtl.ui.dl_first = gOpts.dl_first;     /* the 0.8 code paths read these */
     gCtl.ui.insecure = gOpts.insecure;
+    gEnv.dl_set = gOpts.dlref;                 /* (F10 R10#5) the Downloads folder is real */
+    gEnv.dl_vref = gOpts.dlvref;
+    gEnv.dl_dir = gOpts.dldir;
     mpo_enable(&gPoster, gOpts.posters);
     mc_ui_dirty(&gCtl.ui, W_DETAILS);
     ApplyOpts();
     OptMenuMarks();
 }
 
-/* FSSpec of a folder (vRefNum, dirID) -> "Disk:Folder:Sub:" */
-static void FolderPath(short vref, long dir, char *out, long max)
+/* FSSpec of a folder (vRefNum, dirID) -> "Disk:Folder:Sub:". 0 = ok;
+   -1 = refused (a path over 255 characters, or the chain did not reach the
+   disk): out is "" and never a volume-less relative path (F10 R10#5) */
+static int FolderPath(short vref, long dir, char *out, long max)
 {
     CInfoPBRec pb;
     Str255     name;
     char       t[256], s[256];
+    int        root = 0;
     t[0] = 0;
+    if (max > 0) out[0] = 0;
     while (dir != 0)
     {
         memset(&pb, 0, sizeof pb);
@@ -2633,19 +2793,21 @@ static void FolderPath(short vref, long dir, char *out, long max)
         pb.dirInfo.ioVRefNum = vref;
         pb.dirInfo.ioDrDirID = dir;
         pb.dirInfo.ioFDirIndex = -1;
-        if (PBGetCatInfoSync(&pb) != noErr) break;
-        if ((long)name[0] + 1 + (long)strlen(t) >= (long)sizeof s) break;
+        if (PBGetCatInfoSync(&pb) != noErr) return -1;
+        if ((long)name[0] + 1 + (long)strlen(t) >= (long)sizeof s) return -1;
         memcpy(s, name + 1, name[0]); s[name[0]] = ':'; s[name[0] + 1] = 0;
         strcat(s, t); strcpy(t, s);
-        if (dir == 2) break;                   /* fsRtDirID: the disk */
+        if (dir == 2) { root = 1; break; }     /* fsRtDirID: the disk */
         dir = pb.dirInfo.ioDrParID;
     }
-    if ((long)strlen(t) < max) strcpy(out, t);
+    if (!root || (long)strlen(t) >= max || !mo_dlfolder_valid(t)) return -1;
+    strcpy(out, t);
+    return 0;
 }
 
 /* Navigation Services folder chooser, StandardFile fallback (pick any
    file inside the folder) */
-static int ChooseFolder(char *out, long max)
+static int ChooseFolder(char *out, long max, short *ovref, long *odir)
 {
     if ((long)NavServicesAvailable != kUnresolvedCFragSymbolAddress && NavServicesAvailable())
     {
@@ -2666,7 +2828,9 @@ static int ChooseFolder(char *out, long max)
                 pb.dirInfo.ioNamePtr = fs.name;
                 pb.dirInfo.ioVRefNum = fs.vRefNum;
                 pb.dirInfo.ioDrDirID = fs.parID;
-                if (PBGetCatInfoSync(&pb) == noErr) { FolderPath(fs.vRefNum, pb.dirInfo.ioDrDirID, out, max); ok = 1; }
+                if (PBGetCatInfoSync(&pb) == noErr
+                    && FolderPath(fs.vRefNum, pb.dirInfo.ioDrDirID, out, max) == 0)
+                { *ovref = fs.vRefNum; *odir = pb.dirInfo.ioDrDirID; ok = 1; }
             }
             (void)NavDisposeReply(&rep);
         }
@@ -2677,7 +2841,8 @@ static int ChooseFolder(char *out, long max)
         SFTypeList        tl;
         StandardGetFile(NULL, -1, tl, &sf);
         if (!sf.sfGood) return 0;
-        FolderPath(sf.sfFile.vRefNum, sf.sfFile.parID, out, max);
+        if (FolderPath(sf.sfFile.vRefNum, sf.sfFile.parID, out, max) != 0) return 0;
+        *ovref = sf.sfFile.vRefNum; *odir = sf.sfFile.parID;
         return 1;
     }
 }
@@ -2752,6 +2917,9 @@ static void DoPrefs(void)
     McOpts    o = gOpts;
     short     hit, h = MC_VARIANT_G3 ? 328 : 294, y = MC_VARIANT_G3 ? 214 : 180;
     char      path[256];
+    short     pv = 0;
+    long      pd = 0;
+    int       lock = !mo_choose_allowed(gBusy, mcs_streaming());   /* (F10 R10#7) */
     if (ditl == NULL || gBusy) return;
     AddItem(ditl, (short)(h - 40), 320, (short)(h - 20), 396, ctrlItem + btnCtrl, "OK");
     AddItem(ditl, (short)(h - 40), 230, (short)(h - 20), 306, ctrlItem + btnCtrl, "Cancel");
@@ -2769,6 +2937,13 @@ static void DoPrefs(void)
     (void)SetDialogDefaultItem(d, 1);
     (void)SetDialogCancelItem(d, 2);
     if (!MC_VARIANT_G3) HideDialogItem(d, 7);
+    if (lock)
+    {   /* (F10 R10#7) the chooser would starve the stream: say why */
+        short t; Handle hh; Rect rr;
+        GetDialogItem(d, 9, &t, &hh, &rr);
+        HiliteControl((ControlHandle)hh, 255);
+        DlgText(d, 10, "Downloads folder (locked while streaming):");
+    }
     for (;;)
     {
         DlgCheck(d, 3, o.dl_first); DlgCheck(d, 4, o.insecure); DlgCheck(d, 5, !o.smooth);
@@ -2781,7 +2956,13 @@ static void DoPrefs(void)
         if (hit == 5) o.smooth = DlgGet(d, 5);
         if (hit == 6) o.posters = !DlgGet(d, 6);
         if (hit == 7) o.depth16 = !DlgGet(d, 7);
-        if (hit == 9 && ChooseFolder(path, (long)sizeof path)) strcpy(o.dlfolder, path);
+        if (hit == 9 && !lock)
+        {
+            path[0] = 0;
+            if (ChooseFolder(path, (long)sizeof path, &pv, &pd))
+            { strcpy(o.dlfolder, path); o.dlref = 1; o.dlvref = pv; o.dldir = pd; }
+            else if (path[0] == 0) { SysBeep(1); UIStatus("That folder cannot be used: its path is too long."); }
+        }
     }
     DisposeDialog(d);
     PortWin();
@@ -2920,10 +3101,13 @@ static void DoAbout10(void)
     Point       pt;
     short       l = (short)((scr.right - scr.left - 400) / 2), tp = (short)((scr.bottom - scr.top - 270) / 3 + 20);
     int         done = 0, moved = 0, credits = 0;
+    CGrafPtr    sp;
+    GDHandle    sd;
     RGBColor    ink = { 0x1E1E, 0x1E1E, 0x1C1C }, link = { 0x1F1F, 0x4F4F, 0xB8B8 },
                 lcd = { 0x2424, 0x3636, 0x1A1A };
     SetRect(&all, 0, 0, 400, 270);
     SetRect(&b, l, tp, l + 400, tp + 270);
+    GetGWorld(&sp, &sd);                       /* (F10 R10#8) port AND device, restored below */
     if (NewGWorld(&gw, 32, &all, NULL, NULL, 0) != noErr) { SkinAbout(); return; }
     win = NewCWindow(NULL, &b, "\pAbout Classic Media Center", true, plainDBox, (WindowPtr)-1L, false, 0);
     if (win == NULL) { DisposeGWorld(gw); return; }
@@ -2974,6 +3158,7 @@ static void DoAbout10(void)
             CopyBits((BitMap *)*pm, &win->portBits, &all, &all, srcCopy, NULL);
             UnlockPixels(pm);
         }
+        SetGWorld(sp, sd);                     /* (F10 R10#8) before any WaitNextEvent / DragWindow */
         for (;;)
         {
             if (!WaitNextEvent(everyEvent, &ev, mcs_sleep(moved, 15), NULL)) { moved = StreamPass(); continue; }
@@ -2993,6 +3178,7 @@ static void DoAbout10(void)
             if (PtInRect(pt, &l2)) OpenURL("http://smithwicks.freeshell.net");
         }
     }
+    SetGWorld(sp, sd);
     DisposeWindow(win);
     DisposeGWorld(gw);
     PortWin();
@@ -3920,6 +4106,8 @@ int main(void)
     EnableDlgItem(kItemMore, 0);
     EnableDlgItem(kItemStop, 0);
     EnableDlgItem(kItemBack, 0);
+    SetCheck(kItemDlFirst, gOpts.dl_first);        /* (F10 R10#13) the LOADED options, not the dialog's defaults */
+    SetCheck(kItemInsecure, gOpts.insecure);
     SelectDialogItemText(gDlg, kItemTerms, 0, 32767);
     SrcMenuBuild();            /* (0.7) Source menu + Cmd-1..: the dialog too */
     OptMenuBuild();            /* (0.8) */
@@ -3929,8 +4117,14 @@ int main(void)
     if (gHook) HookRun();
     else
     {
-        Tell("Type a word or two (e.g. popeye) and press Return.");
+        if (gDlNote) Tell("The Downloads folder was not found: using Media Center Downloads.");   /* (F10 R10#5) */
+        else Tell("Type a word or two (e.g. popeye) and press Return.");
         ShowVariantNote();                              /* (0.8) */
+        if (gOpts.insecure)                             /* (F10 R10#13) said once, at launch */
+        {
+            Say("Certificate checks are off (Preferences).\n");
+            if (gSkin) mcu_detail(&gCtl, "Certificate checks are off (Preferences).");
+        }
         Say("Event loop.\n");
         EventLoop();
     }

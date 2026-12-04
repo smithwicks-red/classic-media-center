@@ -23,6 +23,8 @@
 #define MPO_SETTLE_TICKS 18UL     /* 0.3 s at 60 ticks/s                 */
 #define MPO_MAX_BYTES    65536L   /* a poster answer above this: fallback */
 #define MPO_URLMAX       256
+#define MPO_STAGE_TICKS  480UL    /* (F10) 8 s: connect / handshake / no-progress timeout */
+#define MPO_RETRIES      3        /* (F10) event-cancelled fetches of one URL before fallback */
 
 #define MPO_IDLE     0            /* nothing selected / no poster URL     */
 #define MPO_SETTLING 1            /* waiting for the selection to settle  */
@@ -54,6 +56,7 @@ typedef struct McPoster
     unsigned long clock;          /* LRU counter                          */
     /* counters (tests, log) */
     long fetches, cancels, decodes, fails, evictions, hits;
+    int  tries;                   /* (F10) event-cancelled fetches of the wanted URL */
 } McPoster;
 
 void  mpo_init(McPoster *p, const McPosterOps *ops);
@@ -63,6 +66,13 @@ void  mpo_enable(McPoster *p, int on);            /* off: cache emptied */
 void  mpo_select(McPoster *p, const char *url, unsigned long now);
 /* a film starts/stops buffering or playing: cancels a running fetch */
 void  mpo_set_blocked(McPoster *p, int on, unsigned long now);
+/* (F10 R10#2) the shell's fetch ended because the user clicked or pressed a
+   key (or the shell yielded): back to SETTLING (retry after the settle time),
+   never left in FETCHING; after MPO_RETRIES such cancels of one URL -> FALLBACK */
+void  mpo_cancelled(McPoster *p, unsigned long now);
+/* (F10 R10#3) the "do not fetch" predicate: a transfer (gBusy), a live
+   stream, or OUR film open in QuickTime Player (McDepth.playing) */
+int   mpo_block_wanted(int busy, int streaming, int film_playing);
 /* call from the idle path: starts the fetch once settled */
 void  mpo_idle(McPoster *p, unsigned long now);
 /* the shell's fetch finished: ok 0 = failed; n > MPO_MAX_BYTES = refused */
@@ -82,5 +92,16 @@ int mpo_url_pt(const char *host, const char *thumb, char *out, long max);
 /* NASA: the "~thumb.jpg" preview link of the search answer; with no
    link, the same URL built from the nasa_id */
 int mpo_url_nasa(const char *nasa_id, const char *link, char *out, long max);
+
+/* ---- (F10 R10#16) NASA duration: metadata.json beside the poster ----
+   The same state machine runs a second McPoster whose "image" is the
+   duration: mpo_dur_img(d) = d + 1 as a non-NULL pointer (so the 8-entry
+   cache keeps it), mpo_dur_of(img) = seconds (0 = none). */
+int   mpo_url_nasa_meta(const char *nasa_id, char *out, long max);
+void *mpo_dur_img(long seconds);
+long  mpo_dur_of(const void *img);
+/* McPosterOps.decode for the metadata fetch: data[n] must be 0 (the shell
+   keeps one spare byte). 0 = a duration was found, *img = mpo_dur_img() */
+int   mpo_dur_decode(const unsigned char *data, long n, void **img);
 
 #endif

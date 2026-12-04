@@ -373,6 +373,7 @@ static void SetupReq(McfEnv *e, HC_Request *rq, McfReq *q, const char *url,
     rq->insecure = e->insecure;
     rq->user_agent = e->user_agent;
     rq->body = body;
+    rq->timeout_ticks = e->timeout_ticks;        /* (F10) 0 = the default */
     rq->idle = ReqIdle;
     rq->redirect = ReqRedirect;
     rq->ref = q;
@@ -766,6 +767,12 @@ int mcf_downloads_dir(McfEnv *e, short *vref, long *dir)
     OSErr      err;
     long       created;
 
+    if (e->dl_set)                       /* (F10 R10#5) the Preferences folder */
+    {
+        *vref = e->dl_vref;
+        *dir = e->dl_dir;
+        return MCF_OK;
+    }
     PStr(MCF_DL_FOLDER, nm);
     err = FSMakeFSSpec(e->app_vref, e->app_dir, nm, &s);
     if (err == fnfErr)

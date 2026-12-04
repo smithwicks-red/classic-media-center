@@ -32,7 +32,23 @@ typedef struct McOpts
     int posters;        /* posters=on|off          (default on)         */
     char dlfolder[256]; /* downloads_folder=<HFS path>; "" = default
                            "Media Center Downloads" beside the app      */
+    /* (F10 R10#5) the folder the path resolved to (not in the file) */
+    int   dlref;        /* 1 = dlvref/dldir are valid                    */
+    short dlvref;
+    long  dldir;
 } McOpts;
+
+/* (F10 R10#5) a usable folder path: "Disk:Folder:" -- has a volume name
+   (a colon after at least one character), < 256 bytes, no CR/LF */
+int  mo_dlfolder_valid(const char *path);
+/* resolve(ref, path, &vref, &dir) = 0 when the folder exists. 1 = the
+   folder is set (o->dlref, dlvref, dldir), 0 = no folder set (default
+   beside the app), -1 = the folder is gone: o->dlfolder cleared (the app
+   shows a note and uses "Media Center Downloads") */
+int  mo_dlfolder_resolve(McOpts *o, int (*resolve)(void *ref, const char *path, short *vref, long *dir), void *ref);
+/* (F10 R10#7) Choose... in Preferences: not while a stream is live or a
+   download is running */
+int  mo_choose_allowed(int busy, int streaming);
 
 void mo_defaults(McOpts *o, int variant_g3);
 /* the 0.8 lines for the prefs file (not the source=/sub= lines). Empty

@@ -14,6 +14,7 @@
 #include "mc_poster.h"
 #include "mc_layout.h"
 #include "mc_demo.h"
+#include "mc_depth.h"
 
 static int gPass, gFail;
 #define CHECK(c, m) do { if (c) gPass++; else { gFail++; printf("FAIL %s (line %d)\n", m, __LINE__); } } while (0)
@@ -315,6 +316,190 @@ static void t_layout(void)
     CHECK(mc_ui_win_w() == 480, "layout: 0.8 layout still selectable (old goldens)");
 }
 
+
+/* ---------------- (F10) fix round ---------------- */
+static int fake_resolve(void *ref, const char *path, short *v, long *d)
+{
+    (void)ref;
+    if (strcmp(path, "Macintosh HD:Movies:") == 0) { *v = -2; *d = 4711L; return 0; }
+    return -1;
+}
+static int meta_decode(void *r, const unsigned char *d, long n, void **img) { (void)r; return mpo_dur_decode(d, n, img); }
+static void meta_release(void *r, void *img) { (void)r; (void)img; }
+
+static void t_f10(void)
+{
+    McPoster P, M;
+    McPosterOps ops;
+    McOpts o, o2;
+    McDepth d;
+    char u[MPO_URLMAX], t[400];
+    static const char kNasaMeta[] = "{\"File:Size\":\"9 MB\",\"QuickTime:Duration\": \"0:04:55\"}";
+    unsigned long now = 100;
+    void *im;
+    long b16, b32;
+    int  k;
+
+    /* R10#2: an event-cancelled fetch goes back to SETTLING (r1_stuck_fetching) */
+    memset(&S, 0, sizeof S);
+    ops.ref = NULL; ops.start = st_start; ops.cancel = st_cancel; ops.decode = st_decode; ops.release = st_release;
+    mpo_init(&P, &ops);
+    mpo_select(&P, "https://i.ytimg.com/vi/abc/mqdefault.jpg", now);
+    mpo_idle(&P, now += 20);
+    CHECK(mpo_state(&P) == MPO_FETCHING && S.started == 1, "f10 r2: fetching after settle");
+    mpo_cancelled(&P, now);                                        /* PoIdle saw a click */
+    CHECK(mpo_state(&P) == MPO_SETTLING, "f10 r2: a click-cancelled fetch -> SETTLING, not FETCHING");
+    mpo_select(&P, "https://i.ytimg.com/vi/abc/mqdefault.jpg", now += 5);   /* same row again: no-op */
+    mpo_idle(&P, now += 20);
+    CHECK(mpo_state(&P) == MPO_FETCHING && S.started == 2, "f10 r2: the retry fetches again");
+    mpo_done(&P, 1, kJpeg, (long)sizeof kJpeg);
+    CHECK(mpo_state(&P) == MPO_SHOWN, "f10 r2: and shows");
+    mpo_cancelled(&P, now);
+    CHECK(mpo_state(&P) == MPO_SHOWN, "f10 r2: mpo_cancelled outside FETCHING does nothing");
+    mpo_select(&P, "https://i.ytimg.com/vi/zzz/mqdefault.jpg", now += 5);
+    for (k = 0; k < MPO_RETRIES; k++)
+    {
+        mpo_idle(&P, now += 20);
+        if (mpo_state(&P) == MPO_FETCHING) mpo_cancelled(&P, now);
+    }
+    CHECK(mpo_state(&P) == MPO_FALLBACK, "f10 r2: MPO_RETRIES cancels of one URL -> fallback art, never stuck");
+    for (k = 0; k < 1000; k++) mpo_idle(&P, now += 60);
+    CHECK(mpo_state(&P) != MPO_FETCHING, "f10 r2: never FETCHING after 1000 idles");
+    mpo_free(&P);
+
+    /* R10#3: the block predicate: transfer, stream, OUR film in QuickTime Player */
+    CHECK(!mpo_block_wanted(0, 0, 0) && mpo_block_wanted(1, 0, 0) && mpo_block_wanted(0, 1, 0)
+          && mpo_block_wanted(0, 0, 1), "f10 r3: block = busy || streaming || film playing");
+    mcd_init(&d, 0);
+    CHECK(!mcd_playing(&d), "f10 r3: not playing at start");
+    (void)mcd_event(&d, MCD_EV_PLAY, 32, 1, 0);
+    CHECK(mcd_playing(&d) && mpo_block_wanted(0, 0, mcd_playing(&d)), "f10 r3: PLAY (depth switch off too) blocks the fetch");
+    (void)mcd_event(&d, MCD_EV_CLOSE, 32, 1, 0);
+    CHECK(!mcd_playing(&d), "f10 r3: CLOSE unblocks");
+    memset(&S, 0, sizeof S);
+    mpo_init(&P, &ops);
+    mpo_select(&P, "https://a/1", now += 10);
+    mpo_set_blocked(&P, mpo_block_wanted(0, 0, 1), now);
+    mpo_idle(&P, now += 100);
+    CHECK(S.started == 0 && mpo_state(&P) == MPO_BLOCKED, "f10 r3: nothing starts while our film plays");
+    mpo_set_blocked(&P, mpo_block_wanted(0, 0, 0), now);
+    mpo_idle(&P, now += 100);
+    CHECK(S.started == 1, "f10 r3: it starts after the film ends");
+    mpo_free(&P);
+
+    /* R10#5: the Downloads folder round trip and the fallback */
+    mo_defaults(&o, 1);
+    strcpy(o.dlfolder, "Macintosh HD:Movies:");
+    CHECK(mo_prefs10_text(&o, t, sizeof t) > 0 && strstr(t, "downloads_folder=Macintosh HD:Movies:\015") != NULL, "f10 r5: path saved");
+    mo_defaults(&o2, 1);
+    (void)mo_prefs_apply(&o2, t);
+    CHECK(strcmp(o2.dlfolder, "Macintosh HD:Movies:") == 0, "f10 r5: path loaded");
+    CHECK(mo_dlfolder_resolve(&o2, fake_resolve, NULL) == 1 && o2.dlref == 1 && o2.dlvref == -2 && o2.dldir == 4711L,
+          "f10 r5: path -> vRefNum + dirID for the fetch env");
+    strcpy(o2.dlfolder, "Macintosh HD:Gone:");
+    CHECK(mo_dlfolder_resolve(&o2, fake_resolve, NULL) == -1 && o2.dlref == 0 && o2.dlfolder[0] == 0,
+          "f10 r5: a folder missing at launch -> default folder + note");
+    o2.dlfolder[0] = 0;
+    CHECK(mo_dlfolder_resolve(&o2, fake_resolve, NULL) == 0 && o2.dlref == 0, "f10 r5: none set -> default");
+    CHECK(!mo_dlfolder_valid("Folder:Sub:") == 0 && mo_dlfolder_valid("Disk:Folder:")
+          && !mo_dlfolder_valid(":Folder:") && !mo_dlfolder_valid("Folder") && !mo_dlfolder_valid(""),
+          "f10 r5: volume-less paths refused");
+    {
+        char big[300];
+        memset(big, 'a', 256); big[256] = 0; big[5] = ':';
+        CHECK(!mo_dlfolder_valid(big), "f10 r5: a path over 255 is refused");
+        memset(big, 'a', 255); big[255] = 0; big[5] = ':';
+        CHECK(mo_dlfolder_valid(big), "f10 r5: 255 is the limit");
+        mo_defaults(&o2, 1);
+        strcpy(t, "downloads_folder=");
+        memset(big, 'a', 280); big[280] = 0; big[5] = ':';
+        strcat(t, big);
+        (void)mo_prefs_apply(&o2, t);
+        CHECK(o2.dlfolder[0] == 0, "f10 r5: an overlong path in a prefs file is ignored");
+        (void)mo_prefs_apply(&o2, "downloads_folder=NoVolume\015");
+        CHECK(o2.dlfolder[0] == 0, "f10 r5: a volume-less path in a prefs file is ignored");
+    }
+    /* R10#7 */
+    CHECK(mo_choose_allowed(0, 0) && !mo_choose_allowed(1, 0) && !mo_choose_allowed(0, 1), "f10 r7: Choose... locked while streaming/downloading");
+
+    /* R10#6: the verdict uses the depth the film will play at */
+    CHECK(mcd_play_depth(1, 32, 1) == 16, "f10 r6: switch on + Millions + has16 -> 16");
+    CHECK(mcd_play_depth(0, 32, 1) == 32, "f10 r6: switch off at Millions -> 32");
+    CHECK(mcd_play_depth(1, 32, 0) == 32, "f10 r6: switch on but no Thousands mode -> 32");
+    CHECK(mcd_play_depth(1, 16, 1) == 16 && mcd_play_depth(0, 0, 0) == 16, "f10 r6: already 16 / unknown -> 16");
+    mc_set_screen_depth(mcd_play_depth(1, 32, 1));
+    b16 = mc_g3_painted10(500L, 640, 480, 3000L, MC_PCLASS_MAIN, 0);
+    mc_set_screen_depth(mcd_play_depth(0, 32, 1));
+    b32 = mc_g3_painted10(500L, 640, 480, 3000L, MC_PCLASS_MAIN, 0);
+    CHECK(b16 > b32 && mc_screen_depth() == 32, "f10 r6: Millions without the switch paints fewer fps than Thousands");
+    mc_set_screen_depth(16);
+
+    /* R10#11: duration caps */
+    CHECK(mc_dur_parse("1193047:00:00") == -1 && mc_dur_parse("600000:00:00") == -1 && mc_dur_parse("99999999:59") == -1
+          && mc_dur_parse("100000000") == -1 && mc_dur_parse("3:61") == -1 && mc_dur_parse("-5") == -1
+          && mc_dur_parse("12:34:56:78") == -1 && mc_dur_parse("100:00:00") == -1 && mc_dur_parse("360000") == -1,
+          "f10 r11: overflow / over-cap durations rejected (r2_dur_overflow)");
+    CHECK(mc_dur_parse("99:59:59") == 359999L && mc_dur_parse("359999") == 359999L && mc_dur_parse("5999:59") == 359999L
+          && mc_dur_parse("1:02:03.5") == 3723, "f10 r11: the caps themselves still parse");
+
+    /* R10#16: NASA duration beside the poster, same rules */
+    CHECK(mpo_url_nasa_meta("as11-descent", u, sizeof u) == 0
+          && strcmp(u, "https://images-assets.nasa.gov/video/as11-descent/metadata.json") == 0, "f10 r16: metadata URL");
+    CHECK(mpo_url_nasa_meta("bad id", u, sizeof u) == -1 && u[0] == 0, "f10 r16: unsafe id -> none");
+    CHECK(mpo_dur_decode((const unsigned char *)kNasaMeta, (long)strlen(kNasaMeta), &im) == 0 && mpo_dur_of(im) == 295,
+          "f10 r16: fixture metadata -> 4:55");
+    CHECK(mpo_dur_decode((const unsigned char *)"{}", 2, &im) != 0, "f10 r16: no duration -> failure (dash stays)");
+    mc_dur_or_dash(0, t); CHECK(strcmp(t, "\320") == 0, "f10 r16: '-' until known");
+    mc_dur_or_dash(295, t); CHECK(strcmp(t, "4:55") == 0, "f10 r16: known -> m:ss");
+    memset(&S, 0, sizeof S);
+    ops.ref = NULL; ops.start = st_start; ops.cancel = st_cancel; ops.decode = meta_decode; ops.release = meta_release;
+    mpo_init(&M, &ops);
+    mpo_select(&M, u[0] ? u : "https://images-assets.nasa.gov/video/as11-descent/metadata.json", now += 10);
+    mpo_set_blocked(&M, 1, now);
+    mpo_idle(&M, now += 100);
+    CHECK(S.started == 0, "f10 r16: no metadata fetch while a film plays");
+    mpo_set_blocked(&M, 0, now);
+    mpo_idle(&M, now += 100);
+    CHECK(S.started == 1 && mpo_state(&M) == MPO_FETCHING, "f10 r16: fetch after settle");
+    mpo_cancelled(&M, now);
+    CHECK(mpo_state(&M) == MPO_SETTLING, "f10 r16: click-cancel -> settle again");
+    mpo_idle(&M, now += 100);
+    mpo_done(&M, 1, (const unsigned char *)kNasaMeta, (long)strlen(kNasaMeta));
+    CHECK(mpo_state(&M) == MPO_SHOWN && mpo_dur_of(mpo_image(&M)) == 295, "f10 r16: duration shown once known");
+    mpo_select(&M, "https://images-assets.nasa.gov/video/x/metadata.json", now += 10);
+    mpo_select(&M, "https://images-assets.nasa.gov/video/as11-descent/metadata.json", now += 10);
+    CHECK(mpo_state(&M) == MPO_SHOWN && mpo_dur_of(mpo_image(&M)) == 295, "f10 r16: reselecting the row answers from the cache");
+    mpo_free(&M);
+
+    /* R10#15: nothing smaller than 9 pt; the LCD's second line is Geneva 9 */
+    {
+        static McUi ui;
+        static McRun runs[200];
+        McRect all;
+        int n, i2, small = 0, lcd2 = 0, sc;
+        mc_ui_layout(1);
+        for (sc = 0; sc < 3; sc++)
+        {
+            mc_ui_init(&ui);
+            ui.screen = sc == 0 ? MC_SCR_RESULTS : sc == 1 ? MC_SCR_FILES : MC_SCR_RESULTS;
+            strcpy(ui.lcd_head, "Ready");
+            strcpy(ui.lcd_detail, "Certificate checks are off (Preferences).");
+            if (sc == 2) { strcpy(ui.lcd_hint, "Return plays the selection"); ui.progress = -1; }
+            strcpy(ui.src_label, "Internet Archive");
+            mc_ui_sync(&ui);
+            mc_rect_set(&all, 0, 0, mc_ui_win_w(), mc_ui_win_h());
+            n = mc_ui_runs(&ui, &all, runs, 200);
+            for (i2 = 0; i2 < n; i2++)
+            {
+                if (runs[i2].text[0] && runs[i2].size < 9) small++;
+                if (runs[i2].box.t == 370 && runs[i2].text[0] && runs[i2].role == MC_F_SMALL && runs[i2].size == 9) lcd2++;
+            }
+        }
+        CHECK(small == 0, "f10 r15: no text run smaller than 9 pt");
+        CHECK(lcd2 >= 2, "f10 r15: the LCD second line is Geneva 9");
+    }
+}
+
 int main(void)
 {
     t_poster();
@@ -324,6 +509,7 @@ int main(void)
     t_prefs();
     t_verdict();
     t_layout();
+    t_f10();
     printf("mc_test10 (MC_VARIANT_G3=%d): %d passed, %d failed\n", MC_VARIANT_G3, gPass, gFail);
     return gFail != 0;
 }

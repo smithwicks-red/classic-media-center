@@ -812,7 +812,7 @@ static int runs10(const McUi *ui, Runs *R)
         if (ui->progress >= 0)
             run(R, h, 32, 384, 608, 397, 394, MC_F_SMALL, 9, MC_AL_LEFT, 62, 94, 42, 0);
         else
-            run(R, h, tl, 370, 608, 386, 382, MC_F_SMALL, 10, MC_AL_LEFT, 62, 94, 42, 0);
+            run(R, h, tl, 370, 608, 386, 382, MC_F_SMALL, 9, MC_AL_LEFT, 62, 94, 42, 0);   /* (F10) LCD line 2: Geneva 9 */
         if (R->n > 0 && h[0] && strcmp(R->out[R->n - 1].text, h) == 0)
             R->out[R->n - 1].trunc = MC_TR_MIDDLE;
     }
