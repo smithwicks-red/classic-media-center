@@ -165,7 +165,8 @@ static void t_dur(void)
           && mc_dur_parse("5:75") == -1 && mc_dur_parse("12x") == -1 && mc_dur_parse(NULL) == -1
           && mc_dur_parse("99999999999999") == -1 && mc_dur_parse(":30") == -1, "dur: garbage -> -1");
     mc_dur_fmt(3820, f); CHECK(strcmp(f, "63:40") == 0, "fmt: 63:40");
-    mc_dur_fmt(3723, f); CHECK(strcmp(f, "1:02:03") == 0, "fmt: 1:02:03");
+    mc_dur_fmt(3723, f); CHECK(strcmp(f, "62:03") == 0, "fmt: 62:03");
+    mc_dur_fmt(21731, f); CHECK(strcmp(f, "6:02:11") == 0, "fmt: 6:02:11 from 100 min");
     mc_dur_fmt(0, f); CHECK(f[0] == 0, "fmt: unknown -> '' (list shows an en dash)");
     CHECK(mc_dur_nasa_meta("{\"File:Size\":\"1 MB\",\"QuickTime:Duration\": \"0:04:55\"}") == 295,
           "dur: NASA metadata QuickTime:Duration");

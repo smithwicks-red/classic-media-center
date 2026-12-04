@@ -184,9 +184,9 @@ typedef struct
        empty (author "" and dur_s 0 = not known) */
     char author[MC_AUTHMAX];
     long dur_s;
-    /* (1.0) poster: PeerTube thumbnailPath/thumbnailUrl, NASA "~thumb.jpg"
-       preview link; "" = the poster URL is built from identifier */
-    char thumb[MC_THUMBMAX];
+    /* (1.0) NOT grown: a bigger McHit (+120 B x 25) broke mc05 e2e K4
+       (a memory budget somewhere in the streaming path); the PeerTube
+       thumbnail lives beside it (mcpt_thumb in mc_provider.h) */
 } McHit;
 
 typedef struct

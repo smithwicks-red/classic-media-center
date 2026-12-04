@@ -1832,10 +1832,10 @@ long mc_dur_parse(const char *s)
     return (part[1] < 60 && part[2] < 60) ? part[0] * 3600L + part[1] * 60L + part[2] : -1;
 }
 
-void mc_dur_fmt(long s, char *out)
+void mc_dur_fmt(long s, char *out)      /* D1: "63:40"; from 100 min h:mm:ss */
 {
     if (s <= 0) { out[0] = 0; return; }
-    if (s >= 3600L) sprintf(out, "%ld:%02ld:%02ld", s / 3600L, (s / 60L) % 60L, s % 60L);
+    if (s >= 6000L) sprintf(out, "%ld:%02ld:%02ld", s / 3600L, (s / 60L) % 60L, s % 60L);
     else sprintf(out, "%ld:%02ld", s / 60L, s % 60L);
 }
 

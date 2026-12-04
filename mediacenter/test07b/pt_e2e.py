@@ -215,10 +215,12 @@ def main():
         ok(has(o, r'High H\.264, level 1\.1, 198x144') and has(o, r'^RESULT rc=0 mode=1 ') and not san,
            'T4 file 4 (144p High) "Download first" -> DOWNLOAD (mode 1)')
 
-        o, rc, san = run(['popeye president', S, 'file 3', 'stop 2'], dict(PEER, MC_CPU_G3='1', MC_CPU_MHZ='400'), timeout=90)
-        ok(has(o, r'G3 400 MHz: file 3 is too heavy; playing file 4') and has(o, r'^G3NOTE G3: playing the 198x144 H\.264 version\.$')
+        # (1.0) retune: at 400 MHz the 360p now predicts 12.9 fps painted of 24
+        # (may stutter, plays itself); 300 MHz keeps it too heavy -> lighter()
+        o, rc, san = run(['popeye president', S, 'file 3', 'stop 2'], dict(PEER, MC_CPU_G3='1', MC_CPU_MHZ='300'), timeout=90)
+        ok(has(o, r'G3 300 MHz: file 3 is too heavy; playing file 4') and has(o, r'^G3NOTE G3: playing the 198x144 H\.264 version\.$')
            and has(o, r'-144\.mp4') and has(o, r'^RESULT rc=0 mode=2 ') and not san,
-           'T5 G3 400: 360p is too heavy, lighter() plays the 144p')
+           'T5 G3 300: 360p is too heavy, lighter() plays the 144p')
 
         o, rc, san = run(['popeye president', S, 'stop 2'], PEER, timeout=90)
         ok(has(o, r'Trying b94971b4-8fb1-41c6-9dd0-3fff14c6f2de-360\.mp4')

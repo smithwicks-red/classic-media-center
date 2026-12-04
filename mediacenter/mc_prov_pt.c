@@ -191,6 +191,12 @@ static struct
     long dur;
     int  nsfw, live, urlBad;
 } gH;
+/* (1.0) the poster path of hit i of the last SepiaSearch answer */
+static char gThumb[MC_MAXHITS][MC_THUMBMAX];
+const char *mcpt_thumb(int i)
+{
+    return (i >= 0 && i < MC_MAXHITS) ? gThumb[i] : "";
+}
 
 static void search_cb(void *user, const McJson *j, int kind, const char *val,
                       long len)
@@ -229,7 +235,7 @@ static void search_cb(void *user, const McJson *j, int kind, const char *val,
             Cpy(s->tmp.title, gH.title[0] ? gH.title : gH.uuid, MC_TITLEMAX);
             Cpy(s->tmp.author, gH.acc[0] ? gH.acc : gH.chan, MC_AUTHMAX);
             s->tmp.dur_s = gH.dur;
-            Cpy(s->tmp.thumb, gH.thumb, MC_THUMBMAX);      /* (1.0) */
+            Cpy(gThumb[s->count], gH.thumb, MC_THUMBMAX);  /* (1.0) */
             s->hits[s->count++] = s->tmp;
             return;
         }

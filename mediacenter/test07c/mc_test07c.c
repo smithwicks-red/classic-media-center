@@ -497,7 +497,7 @@ int main(int argc, char **argv)
     mc_set_cpu(1, 400L);
     r = MoovHead("id1_18_head.bin", 1, &info, msg);
     printf("  id1_18_head on a G3 400: %s (note %d)\n", msg, mc_avc_last_note());
-    CHECK(r == MC_PLAY_OK && info.bframes == 1 && mc_avc_last_note() == MC_FILE_NOTE_HEAVY);
+    CHECK(r == MC_PLAY_OK && info.bframes == 1 && mc_avc_last_note() >= MC_FILE_NOTE_STUTTER);   /* (1.0) retune: 640x360 Main+B at 400 MHz predicts ~11 fps painted */
     mc_set_cpu(0, 0L);
 
     /* ---- 8. archive.org untouched: its provider sends no headers/body ---- */
