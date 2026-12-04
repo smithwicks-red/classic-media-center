@@ -184,6 +184,11 @@
 #include "mc_opts.h"          /* (0.8) options, prefs lines, variant notes */
 #include "mc_depth.h"         /* (0.8) depth state machine (host-tested) */
 #include "mc_depth_mac.h"     /* (0.8) HasDepth / SetDepth (Mac only)    */
+#include <ImageCompression.h>     /* (1.0 guest fix) GraphicsImporter */
+#include <QuickTimeComponents.h> /* (1.0 guest fix) GraphicsImport* */
+#include <InternetConfig.h>      /* (1.0 guest fix) ICStart/ICLaunchURL */
+#include <Navigation.h>          /* (1.0 guest fix) NavChooseFolder */
+#include <ControlDefinitions.h>  /* (1.0 guest fix) UI 3.4: scrollBarProc, pushButProc, kControl*Part live here; old part names need OLDROUTINENAMES */
 
 /* ---------------- dialog items ---------------- */
 #define kItemSearch   1      /* default button */
@@ -2809,7 +2814,7 @@ static int FolderPath(short vref, long dir, char *out, long max)
    file inside the folder) */
 static int ChooseFolder(char *out, long max, short *ovref, long *odir)
 {
-    if ((long)NavServicesAvailable != kUnresolvedCFragSymbolAddress && NavServicesAvailable())
+    if (NavServicesAvailable())   /* (1.0 guest fix) UI 3.4: macro, checks NavLibraryVersion itself */
     {
         NavReplyRecord   rep;
         NavDialogOptions opt;
@@ -3034,12 +3039,12 @@ static void TextWindow(const char *title, const char *text, Handle res, short w,
             if (hc == ok && TrackControl(ok, pt, NULL)) done = 1;
             else if (hc == sb && part != 0)
             {
-                if (part == inThumb) (void)TrackControl(sb, pt, NULL);
+                if (part == kControlIndicatorPart) (void)TrackControl(sb, pt, NULL);
                 else
                 {
                     nt = GetControlValue(sb);
-                    nt = (short)(nt + (part == inUpButton ? -1 : part == inDownButton ? 1
-                                      : part == inPageUp ? -(vis - 1) : (vis - 1)));
+                    nt = (short)(nt + (part == kControlUpButtonPart ? -1 : part == kControlDownButtonPart ? 1
+                                      : part == kControlPageUpPart ? -(vis - 1) : (vis - 1)));
                     SetControlValue(sb, nt);
                 }
                 nt = GetControlValue(sb);

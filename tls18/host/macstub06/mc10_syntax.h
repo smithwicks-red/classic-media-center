@@ -22,12 +22,13 @@ typedef pascal void (*ControlActionUPP)(ControlHandle c, short part);
 #define scrollBarProc 16
 #define pushButProc 0
 #define checkBoxProc 1
-#define inUpButton 20
-#define inDownButton 21
-#define inPageUp 22
-#define inPageDown 23
-#define inThumb 129
+/* UI 3.4 part codes (1.0 guest fix): the old inThumb/inUpButton/... names need
+   OLDROUTINENAMES on the guest, so they are deliberately NOT defined here. */
 #define kControlUpButtonPart 20
+#define kControlDownButtonPart 21
+#define kControlPageUpPart 22
+#define kControlPageDownPart 23
+#define kControlIndicatorPart 129
 #define typeFSS 'fss '
 #define movableDBoxProc 5
 #define keyDownMask 8
