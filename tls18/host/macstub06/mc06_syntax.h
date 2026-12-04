@@ -3,7 +3,7 @@
    Mac-only MediaCenter.c (+ H264Stream.c). Nothing here is linked. */
 #ifndef MC06_SYNTAX_H
 #define MC06_SYNTAX_H
-typedef struct { short rowBytes; Rect bounds; } BitMap; typedef struct GrafPortStub { short device; BitMap portBits; RgnHandle visRgn; } *WindowPtr, *CGrafPtr, *GWorldPtr; typedef WindowPtr DialogPtr; typedef unsigned long ByteCount;
+typedef struct { short rowBytes; Rect bounds; } BitMap; typedef struct GrafPortStub { short device; BitMap portBits; RgnHandle visRgn; Rect portRect; } *WindowPtr, *CGrafPtr, *GWorldPtr; typedef WindowPtr DialogPtr; typedef unsigned long ByteCount;
 typedef AEDesc AEAddressDesc; typedef AEDesc AEDescList; typedef AEDesc AERecord;
 typedef Handle AliasHandle; typedef void *ControlHandle; typedef void **CursHandle;
 typedef struct { short x; } Cursor; typedef void *ComponentInstance; typedef void *Component;
@@ -39,7 +39,7 @@ typedef struct { Ptr baseAddr; short rowBytes; Rect bounds; short pmVersion, pac
                  long packSize; long hRes, vRes; short pixelType, pixelSize; } PixMap, *PixMapPtr, **PixMapHandle;
 typedef struct GDevice { short gdRefNum, gdID, gdType; void *gdITable; short gdResPref;
                  void *gdSearchProc, *gdCompProc; short gdFlags; PixMapHandle gdPMap; Rect gdRect; } GDevice, *GDPtr, **GDHandle;
-typedef struct TERec { Rect destRect, viewRect; short selStart, selEnd, active, caretState, teLength;
+typedef struct TERec { Rect destRect, viewRect; short selStart, selEnd, active, caretState, teLength, nLines, lineHeight;
                  Handle hText; void *inPort; } TERec, *TEPtr, **TEHandle;
 typedef struct MenuInfo { short menuID; } **MenuHandle;
 typedef unsigned long GWorldFlags; typedef long CFragConnectionID; typedef unsigned char CFragSymbolClass;
@@ -126,4 +126,5 @@ OSErr GetNextProcess(ProcessSerialNumber *psn); OSErr SameProcess(const ProcessS
 #endif
 void InvalRect(const Rect *r);
 void InitCursor(void);
+#include "mc10_syntax.h"   /* (1.0) */
 #endif

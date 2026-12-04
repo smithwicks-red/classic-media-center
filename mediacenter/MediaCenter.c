@@ -157,6 +157,7 @@
 */
 
 #include "mc_variant.h"          /* (0.8) MC_VARIANT_G3, MC_VERSION */
+#include "mc_poster.h"           /* (1.0) */
 #define H264STREAM_LIBRARY 1
 #define kUserAgent   "ClassicMediaCenter/" MC_VERSION " (Macintosh; PPC Mac OS 9; QuickTime 6)"
 #define kLogFileName "Media Center Log"
@@ -247,6 +248,9 @@ static Rect       gCopy;              /* GWorld area still to CopyBits   */
 static short      gCaretWas = -1;
 
 static void SkinFlush(void);
+static MenuHandle gMenuHelp = NULL;              /* (1.0) */
+static void PosterBlit(void);
+static int mc_rect_empty10(const McRect *r) { return r->r <= r->l || r->b <= r->t; }
 static void DepthBackgroundPoll(void);           /* (fix 1+2) */
 static void DepthSuspendResume(int on);          /* (fix 8) */
 static void PortWin(void);                       /* (0.8) used by the depth glue */
@@ -329,7 +333,7 @@ static void DoUpdate(WindowPtr w)
         GetGWorld(&sp, &sd);
         SkinFlush();
         BeginUpdate(w);
-        SetRect(&gCopy, 0, 0, MC_WIN_W, MC_WIN_H);
+        SetRect(&gCopy, 0, 0, mc_ui_win_w(), mc_ui_win_h());
         SkinFlush();
         EndUpdate(w);
         SetGWorld(sp, sd);
@@ -657,8 +661,8 @@ static GDHandle DepthDeviceNow(void)
     if (gSkin && gWin != NULL) PortWin();
     else SetPort(gDlg);
     tl.h = 0; tl.v = 0;
-    br.h = gSkin ? MC_WIN_W : kDlgW;
-    br.v = gSkin ? MC_WIN_H : kDlgH;
+    br.h = gSkin ? mc_ui_win_w() : kDlgW;
+    br.v = gSkin ? mc_ui_win_h() : kDlgH;
     LocalToGlobal(&tl);
     LocalToGlobal(&br);
     SetGWorld(sp, sd);
@@ -676,7 +680,7 @@ static void DepthRedraw(void)
     {
         GetGWorld(&sp, &sd);
         PortWin();
-        SetRect(&r, 0, 0, MC_WIN_W, MC_WIN_H);
+        SetRect(&r, 0, 0, mc_ui_win_w(), mc_ui_win_h());
         InvalRect(&r);
         SetGWorld(sp, sd);
     }
@@ -1506,8 +1510,8 @@ static void AddCopy(short l, short t, short r, short b)
 {
     if (l < 0) l = 0;
     if (t < 0) t = 0;
-    if (r > MC_WIN_W) r = MC_WIN_W;
-    if (b > MC_WIN_H) b = MC_WIN_H;
+    if (r > mc_ui_win_w()) r = mc_ui_win_w();
+    if (b > mc_ui_win_h()) b = mc_ui_win_h();
     if (r <= l || b <= t) return;
     if (gCopy.right <= gCopy.left || gCopy.bottom <= gCopy.top)
         SetRect(&gCopy, l, t, r, b);
@@ -1691,7 +1695,7 @@ static void SkinPaint(const McUi *ui, int fontTest, const McRect *d)
     GetGWorld(&savePort, &saveDev);
     if (!LockPixels(pm)) return;
     mc_canvas_init(&cv, (unsigned char *)GetPixBaseAddr(pm),
-                   (long)((**pm).rowBytes & 0x3FFF), MC_WIN_W, MC_WIN_H);
+                   (long)((**pm).rowBytes & 0x3FFF), mc_ui_win_w(), mc_ui_win_h());
     if (fontTest)
     {
         mc_demo_font_render(&cv, d);
@@ -1703,6 +1707,7 @@ static void SkinPaint(const McUi *ui, int fontTest, const McRect *d)
         mc_ui_render(ui, &cv, d);
         n = mc_ui_runs(ui, d, gRuns, 200);
     }
+    if (!fontTest && ui == &gCtl.ui) PosterBlit();   /* (1.0) the cached poster */
     SetRect(&dr, d->l, d->t, d->r, d->b);
     PortGW();
     RGBForeColor(&black);
@@ -1742,8 +1747,8 @@ static void SkinFlush(void)
     d = gCtl.ui.dirty;
     if (d.l < 0) d.l = 0;
     if (d.t < 0) d.t = 0;
-    if (d.r > MC_WIN_W) d.r = MC_WIN_W;
-    if (d.b > MC_WIN_H) d.b = MC_WIN_H;
+    if (d.r > mc_ui_win_w()) d.r = mc_ui_win_w();
+    if (d.b > mc_ui_win_h()) d.b = mc_ui_win_h();
     mc_rect_set(&gCtl.ui.dirty, 0, 0, 0, 0);
     if (d.r > d.l && d.b > d.t)
     {
@@ -2032,6 +2037,8 @@ static void SavePrefs(void)
     mcp_prefs_text(text, (long)sizeof text);
     n = (long)strlen(text);                                  /* (0.8) depth16= order= ... only when not the default */
     (void)mo_prefs_text(&gOpts, MC_VARIANT_G3, text + n, (long)sizeof text - n);
+    n = (long)strlen(text);                                   /* (1.0) */
+    (void)mo_prefs10_text(&gOpts, text + n, (long)sizeof text - n);
     CToPStr(kPrefsFileName, pname);
     err = FSMakeFSSpec(app.vRefNum, app.parID, pname, &spec);
     if (err == fnfErr) err = FSpCreate(&spec, 'ttxt', 'TEXT', smSystemScript);
@@ -2348,6 +2355,665 @@ static void SkinPopup(int w)
 #define kMenuFile  129
 #define kMenuEdit  130
 
+/* =====================================================================
+   (1.0) Classic Media Center 1.0: details panel + posters, Preferences,
+   About (brushed metal), Credits, Help, Internet Config links, the
+   new menus. Mac-only; portable halves in mc_poster.c / mc_core.c /
+   mc_opts.c / mc_layout.c (host-tested, test10). NEEDS-GUEST: all of it.
+   ===================================================================== */
+#define kMenuHelp   133
+#define kTextHelp   129            /* 'TEXT' 129: the Help text (optional)  */
+#define kPictAbout  200            /* 'PICT' 200: the About art (D3)        */
+
+static McPoster  gPoster;
+static int       gPosterSel = -2;          /* row the panel shows        */
+static int       gPosterMode = -1;         /* gListMode of that row      */
+static char      gPosterUrl[MPO_URLMAX];   /* the running fetch          */
+static int       gPosterRun = 0;           /* 1 = PosterPump must fetch  */
+static int       gPosterCancel = 0;
+static Handle    gPosterData = NULL;       /* the answer, <= 64 KB       */
+static long      gPosterLen = 0;
+static short     gOptBase10 = 0;           /* first 1.0 item in Options  */
+
+/* ---- poster platform half ---- */
+static int PoStart(void *r, const char *url, long max)
+{
+    (void)r; (void)max;
+    if (strlen(url) >= sizeof gPosterUrl) return -1;
+    strcpy(gPosterUrl, url);
+    gPosterRun = 1;
+    gPosterCancel = 0;
+    return 0;
+}
+static void PoCancel(void *r) { (void)r; gPosterCancel = 1; gPosterRun = 0; }
+
+/* QuickTime GraphicsImporter from a handle data ref, drawn ONCE into a
+   168x112 GWorld at screen depth (0), letterboxed on #1E1E1C */
+static int PoDecode(void *r, const unsigned char *d, long n, void **img)
+{
+    Handle      h = NULL, ref = NULL;
+    ComponentInstance gi = NULL;
+    GWorldPtr   gw = NULL;
+    Rect        nat, box, dst;
+    CGrafPtr    sp;
+    GDHandle    sd;
+    RGBColor    ground = { 0x1E1E, 0x1E1E, 0x1C1C };
+    long        w, hh, sw, sh;
+    int         ok = 0;
+    (void)r;
+    *img = NULL;
+    if (PtrToHand(d, &h, n) != noErr) return -1;
+    if (PtrToHand(&h, &ref, (long)sizeof(Handle)) != noErr) { DisposeHandle(h); return -1; }
+    if (GetGraphicsImporterForDataRef(ref, HandleDataHandlerSubType, &gi) == noErr && gi != NULL
+        && GraphicsImportGetNaturalBounds(gi, &nat) == noErr)
+    {
+        SetRect(&box, 0, 0, MC_POSTER_W, MC_POSTER_H);
+        w = nat.right - nat.left; hh = nat.bottom - nat.top;
+        if (w > 0 && hh > 0 && NewGWorld(&gw, 0, &box, NULL, NULL, 0) == noErr)
+        {
+            sw = MC_POSTER_W; sh = (hh * MC_POSTER_W) / w;       /* fit, letterbox */
+            if (sh > MC_POSTER_H) { sh = MC_POSTER_H; sw = (w * MC_POSTER_H) / hh; }
+            SetRect(&dst, (short)((MC_POSTER_W - sw) / 2), (short)((MC_POSTER_H - sh) / 2),
+                    (short)((MC_POSTER_W - sw) / 2 + sw), (short)((MC_POSTER_H - sh) / 2 + sh));
+            GetGWorld(&sp, &sd);
+            if (LockPixels(GetGWorldPixMap(gw)))
+            {
+                SetGWorld(gw, NULL);
+                RGBBackColor(&ground);
+                EraseRect(&box);
+                GraphicsImportSetGWorld(gi, gw, NULL);
+                GraphicsImportSetBoundsRect(gi, &dst);
+                ok = GraphicsImportDraw(gi) == noErr;
+                UnlockPixels(GetGWorldPixMap(gw));
+            }
+            SetGWorld(sp, sd);
+        }
+    }
+    if (gi != NULL) CloseComponent(gi);
+    DisposeHandle(ref);
+    DisposeHandle(h);
+    if (!ok) { if (gw != NULL) DisposeGWorld(gw); return -1; }
+    *img = gw;
+    return 0;
+}
+static void PoRelease(void *r, void *img) { (void)r; if (img != NULL) DisposeGWorld((GWorldPtr)img); }
+
+/* mcf_get body sink: keep at most 64 KB */
+static int PoBody(void *ref, const unsigned char *p, unsigned long n)
+{
+    (void)ref;
+    if (gPosterCancel) return -1;
+    if (gPosterLen + (long)n > MPO_MAX_BYTES) { gPosterLen = MPO_MAX_BYTES + 1; return -1; }
+    BlockMoveData(p, *gPosterData + gPosterLen, (long)n);
+    gPosterLen += (long)n;
+    return 0;
+}
+
+/* the poster fetch's idle: never hold the user up -- any pending click or
+   key ends the fetch (the event stays queued for the main loop) */
+static int PoIdle(void *r, int busy)
+{
+    EventRecord ev;
+    (void)r; (void)busy;
+    if (gPosterCancel || gBusy || mcs_streaming()) return 1;
+    return EventAvail(mDownMask | keyDownMask, &ev) ? 1 : 0;
+}
+
+/* from the idle path (SkinNull): one poster fetch, cooperative */
+static void PosterPump(void)
+{
+    McfEnv e;
+    int    rc;
+    mpo_set_blocked(&gPoster, gBusy || mcs_streaming(), TickCount());
+    mpo_idle(&gPoster, TickCount());
+    if (!gPosterRun) return;
+    gPosterRun = 0;
+    if (gPosterData == NULL) gPosterData = NewHandle(MPO_MAX_BYTES);
+    if (gPosterData == NULL) { mpo_done(&gPoster, 0, NULL, 0); return; }
+    gPosterLen = 0;
+    e = gEnv;                                  /* the app's env, quiet idle */
+    e.idle = PoIdle;
+    HLock(gPosterData);
+    rc = mcf_get(&e, gPosterUrl, (HC_BodyProc)PoBody, NULL);
+    if (gPosterCancel || rc == MCF_ERR_CANCEL) { HUnlock(gPosterData); return; }  /* reselected */
+    mpo_done(&gPoster, rc == 0, (const unsigned char *)*gPosterData, gPosterLen);
+    HUnlock(gPosterData);
+}
+
+/* the poster URL of a row (the panel follows the selected row) */
+static void PosterUrlOf(int row, char *u)
+{
+    const McHit *h;
+    u[0] = 0;
+    if (gListMode == 1) row = gItem;           /* files share the item's poster */
+    if (row < 0 || row >= gSearch.count) return;
+    h = &gSearch.hits[row];
+    switch (gSearch.prov)
+    {
+    case MCP_ID_YOUTUBE:   (void)mpo_url_yt(h->identifier, u, MPO_URLMAX); break;
+    case MCP_ID_PEERTUBE:
+    {
+        char host[80];
+        const char *s = strchr(h->identifier, '/');
+        long k = s ? (long)(s - h->identifier) : 0;
+        if (k <= 0 || k >= (long)sizeof host) return;
+        memcpy(host, h->identifier, (size_t)k); host[k] = 0;
+        (void)mpo_url_pt(host, mcpt_thumb(row), u, MPO_URLMAX);
+        break;
+    }
+    case MCP_ID_NASA: (void)mpo_url_nasa(h->identifier, "", u, MPO_URLMAX); break;
+    default:          (void)mpo_url_ia(h->identifier, u, MPO_URLMAX); break;
+    }
+}
+
+static int MarkOfDot(int dot)
+{
+    switch (dot)
+    {
+    case MC_DOT_OK:       return MC_MARK_NOW;
+    case MC_DOT_OK_GUESS: return MC_MARK_NOW_GUESS;
+    case MC_DOT_WARN:     return MC_MARK_STUTTER;
+    case MC_DOT_HEAVY:    return MC_MARK_HEAVY;
+    default:              return MC_MARK_NO;
+    }
+}
+
+/* fill the details panel for the selected row; start its poster */
+static void DetailsSync(void)
+{
+    McUi *ui = &gCtl.ui;
+    int   row = mcu_selected(&gCtl), dot;
+    char  u[MPO_URLMAX];
+    if (row == gPosterSel && gListMode == gPosterMode) return;
+    gPosterSel = row; gPosterMode = gListMode;
+    ui->det_title[0] = ui->det_meta1[0] = ui->det_meta2[0] = 0;
+    ui->det_desc[0][0] = ui->det_desc[1][0] = ui->det_mark[0] = 0;
+    ui->det_dot = 0;
+    if (row >= 0 && row < ui->nrows)
+    {
+        mc_copy(ui->det_title, ui->rows[row].text, sizeof ui->det_title);
+        if (gListMode == 1 && row < gMeta.nfiles)
+        {
+            const McFile *f = &gMeta.files[row];
+            mc_meta_line1(0, f->dur_s, f->width, f->height, ui->det_meta1, sizeof ui->det_meta1);
+            mc_meta_line2(f->format, 0, f->size, ui->det_meta2, sizeof ui->det_meta2);
+            mc_ui_wrap2(gMeta.title, 38, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+        }
+        else if (row < gSearch.count)
+        {
+            mc_meta_line1(0, gSearch.hits[row].dur_s, 0, 0, ui->det_meta1, sizeof ui->det_meta1);
+            mc_ui_wrap2(gSearch.hits[row].author, 38, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+        }
+        dot = mc_ui_row_dot(&ui->rows[row]);
+        if (dot)
+        {
+            ui->det_dot = (unsigned char)dot;
+            mc_mark_line(MarkOfDot(dot), gCpuG3 || (MC_VARIANT_G3 && !gHasAltivec),
+                         ui->det_mark, sizeof ui->det_mark);
+        }
+    }
+    PosterUrlOf(row, u);
+    mpo_select(&gPoster, row >= 0 ? u : "", TickCount());
+    mc_ui_dirty(ui, W_DETAILS);
+}
+
+/* the panel's poster state -> McUi; after SkinPaint the shell copies the
+   cached GWorld over the poster rect (PosterBlit) */
+static void PosterState(void)
+{
+    McUi *ui = &gCtl.ui;
+    int   st = mpo_state(&gPoster), want;
+    want = st == MPO_SHOWN ? MC_PST_IMAGE
+         : (st == MPO_SETTLING || st == MPO_FETCHING) ? MC_PST_LOADING : MC_PST_FALLBACK;
+    if (want != ui->poster) { ui->poster = want; mc_ui_dirty(ui, W_DETAILS); }
+}
+
+static void PosterBlit(void)
+{
+    GWorldPtr pg = (GWorldPtr)mpo_image(&gPoster);
+    Rect      s, d;
+    McRect    p;
+    if (pg == NULL || gGW == NULL || gCtl.ui.poster != MC_PST_IMAGE) return;
+    mc_ui_poster_rect(&p);
+    SetRect(&s, 0, 0, MC_POSTER_W, MC_POSTER_H);
+    SetRect(&d, p.l, p.t, p.r, p.b);
+    if (!LockPixels(GetGWorldPixMap(pg))) return;
+    CopyBits((BitMap *)*GetGWorldPixMap(pg), (BitMap *)*GetGWorldPixMap(gGW), &s, &d, srcCopy, NULL);
+    UnlockPixels(GetGWorldPixMap(pg));
+}
+
+static void PosterInit(void)
+{
+    McPosterOps ops;
+    ops.ref = NULL; ops.start = PoStart; ops.cancel = PoCancel;
+    ops.decode = PoDecode; ops.release = PoRelease;
+    mpo_init(&gPoster, &ops);
+    mpo_enable(&gPoster, gOpts.posters);
+}
+
+/* ---- Internet Config links ---- */
+static void OpenURL(const char *url)
+{
+    ICInstance ic;
+    long       s = 0, e = (long)strlen(url);
+    Str255     hint;
+    hint[0] = 0;
+    if ((long)ICStart != kUnresolvedCFragSymbolAddress && ICStart(&ic, 'SWMC') == noErr)
+    {
+        OSStatus err = ICLaunchURL(ic, hint, url, e, &s, &e);
+        (void)ICStop(ic);
+        if (err == noErr) return;
+    }
+    SysBeep(1);
+    UIStatus("Internet Config is not installed: open the link in your browser.");
+}
+
+/* ---- prefs (1.0) ---- */
+static void Opts10Apply(void)
+{
+    gCtl.ui.dl_first = gOpts.dl_first;     /* the 0.8 code paths read these */
+    gCtl.ui.insecure = gOpts.insecure;
+    mpo_enable(&gPoster, gOpts.posters);
+    mc_ui_dirty(&gCtl.ui, W_DETAILS);
+    ApplyOpts();
+    OptMenuMarks();
+}
+
+/* FSSpec of a folder (vRefNum, dirID) -> "Disk:Folder:Sub:" */
+static void FolderPath(short vref, long dir, char *out, long max)
+{
+    CInfoPBRec pb;
+    Str255     name;
+    char       t[256], s[256];
+    t[0] = 0;
+    while (dir != 0)
+    {
+        memset(&pb, 0, sizeof pb);
+        pb.dirInfo.ioNamePtr = name;
+        pb.dirInfo.ioVRefNum = vref;
+        pb.dirInfo.ioDrDirID = dir;
+        pb.dirInfo.ioFDirIndex = -1;
+        if (PBGetCatInfoSync(&pb) != noErr) break;
+        if ((long)name[0] + 1 + (long)strlen(t) >= (long)sizeof s) break;
+        memcpy(s, name + 1, name[0]); s[name[0]] = ':'; s[name[0] + 1] = 0;
+        strcat(s, t); strcpy(t, s);
+        if (dir == 2) break;                   /* fsRtDirID: the disk */
+        dir = pb.dirInfo.ioDrParID;
+    }
+    if ((long)strlen(t) < max) strcpy(out, t);
+}
+
+/* Navigation Services folder chooser, StandardFile fallback (pick any
+   file inside the folder) */
+static int ChooseFolder(char *out, long max)
+{
+    if ((long)NavServicesAvailable != kUnresolvedCFragSymbolAddress && NavServicesAvailable())
+    {
+        NavReplyRecord   rep;
+        NavDialogOptions opt;
+        FSSpec           fs;
+        AEKeyword        kw;
+        DescType         got;
+        Size             sz;
+        CInfoPBRec       pb;
+        int              ok = 0;
+        (void)NavGetDefaultDialogOptions(&opt);
+        if (NavChooseFolder(NULL, &rep, &opt, NULL, NULL, NULL) == noErr && rep.validRecord)
+        {
+            if (AEGetNthPtr(&rep.selection, 1, typeFSS, &kw, &got, &fs, (Size)sizeof fs, &sz) == noErr)
+            {
+                memset(&pb, 0, sizeof pb);
+                pb.dirInfo.ioNamePtr = fs.name;
+                pb.dirInfo.ioVRefNum = fs.vRefNum;
+                pb.dirInfo.ioDrDirID = fs.parID;
+                if (PBGetCatInfoSync(&pb) == noErr) { FolderPath(fs.vRefNum, pb.dirInfo.ioDrDirID, out, max); ok = 1; }
+            }
+            (void)NavDisposeReply(&rep);
+        }
+        return ok;
+    }
+    {
+        StandardFileReply sf;
+        SFTypeList        tl;
+        StandardGetFile(NULL, -1, tl, &sf);
+        if (!sf.sfGood) return 0;
+        FolderPath(sf.sfFile.vRefNum, sf.sfFile.parID, out, max);
+        return 1;
+    }
+}
+
+/* the modal loop of the 1.0 dialogs: like SkinAbout, QuickTime is never
+   starved (StreamPass every pass) */
+static short DlgLoop(DialogPtr d, short cancelItem)
+{
+    EventRecord ev;
+    DialogPtr   dd;
+    short       hit;
+    int         moved = 0, ch;
+    while (!gQuit)
+    {
+        if (!WaitNextEvent(everyEvent, &ev, mcs_sleep(moved, 15), NULL))
+        {
+            OSTLS_CollectEntropy();
+            moved = StreamPass();
+            continue;
+        }
+        moved = StreamPass();
+        if (ev.what == updateEvt && (WindowPtr)ev.message == (WindowPtr)gWin) { DoUpdate(gWin); continue; }
+        if (ev.what == kHighLevelEvent) { (void)AEProcessAppleEvent(&ev); continue; }
+        if (ev.what == keyDown || ev.what == autoKey)
+        {
+            ch = (int)(ev.message & charCodeMask);
+            if (ch == 13 || ch == 3) return 1;
+            if (ch == 27 || (ch == '.' && (ev.modifiers & cmdKey) != 0)) return cancelItem;
+        }
+        if (IsDialogEvent(&ev) && DialogSelect(&ev, &dd, &hit) && dd == d) return hit;
+    }
+    return cancelItem;
+}
+
+static DialogPtr DlgNew(Handle ditl, const char *t, short w, short h)
+{
+    Rect   b, scr = qd.screenBits.bounds;
+    Str255 title;
+    short  l = (short)((scr.right - scr.left - w) / 2), tp = (short)((scr.bottom - scr.top - h) / 3 + 20);
+    SetRect(&b, l, tp, l + w, tp + h);
+    CToPStr(t, title);
+    return NewDialog(NULL, &b, title, true, movableDBoxProc, (WindowPtr)-1L, false, 0, ditl);
+}
+
+static void DlgCheck(DialogPtr d, short item, int on)
+{
+    short t; Handle h; Rect r;
+    GetDialogItem(d, item, &t, &h, &r);
+    SetControlValue((ControlHandle)h, (short)(on != 0));
+}
+static int DlgGet(DialogPtr d, short item)
+{
+    short t; Handle h; Rect r;
+    GetDialogItem(d, item, &t, &h, &r);
+    return GetControlValue((ControlHandle)h) != 0;
+}
+static void DlgText(DialogPtr d, short item, const char *s)
+{
+    short t; Handle h; Rect r; Str255 p;
+    GetDialogItem(d, item, &t, &h, &r);
+    CToPStr(s, p);
+    SetDialogItemText(h, p);
+}
+
+/* Preferences (Edit > Preferences... Cmd-;): standard Platinum movable
+   modal dialog. Items: 1 OK, 2 Cancel, 3-7 checkboxes, 8 folder path,
+   9 Choose..., 10 "Downloads folder:", 11 hints */
+static void DoPrefs(void)
+{
+    Handle    ditl = NewHandleClear(2);
+    DialogPtr d;
+    McOpts    o = gOpts;
+    short     hit, h = MC_VARIANT_G3 ? 328 : 294, y = MC_VARIANT_G3 ? 214 : 180;
+    char      path[256];
+    if (ditl == NULL || gBusy) return;
+    AddItem(ditl, (short)(h - 40), 320, (short)(h - 20), 396, ctrlItem + btnCtrl, "OK");
+    AddItem(ditl, (short)(h - 40), 230, (short)(h - 20), 306, ctrlItem + btnCtrl, "Cancel");
+    AddItem(ditl,  16, 24,  34, 396, ctrlItem + chkCtrl, "Download first (save, then play)");
+    AddItem(ditl,  50, 24,  68, 396, ctrlItem + chkCtrl, "Skip certificate checks (unsafe)");
+    AddItem(ditl,  84, 24, 102, 396, ctrlItem + chkCtrl, "Sharp first (larger pictures first)");
+    AddItem(ditl, 118, 24, 136, 396, ctrlItem + chkCtrl, "Show posters");
+    AddItem(ditl, 152, 24, 170, 396, ctrlItem + chkCtrl,
+            MC_VARIANT_G3 ? "Switch to Thousands while playing" : "");
+    AddItem(ditl, (short)(y + 22), 24, (short)(y + 40), 300, statText, "");
+    AddItem(ditl, (short)(y + 20), 310, (short)(y + 40), 396, ctrlItem + btnCtrl, "Choose\311");
+    AddItem(ditl, y, 24, (short)(y + 18), 300, statText, "Downloads folder:");
+    d = DlgNew(ditl, "Preferences", 420, h);
+    if (d == NULL) return;
+    (void)SetDialogDefaultItem(d, 1);
+    (void)SetDialogCancelItem(d, 2);
+    if (!MC_VARIANT_G3) HideDialogItem(d, 7);
+    for (;;)
+    {
+        DlgCheck(d, 3, o.dl_first); DlgCheck(d, 4, o.insecure); DlgCheck(d, 5, !o.smooth);
+        DlgCheck(d, 6, o.posters);  DlgCheck(d, 7, o.depth16);
+        DlgText(d, 8, o.dlfolder[0] ? o.dlfolder : "Media Center Downloads (beside the application)");
+        hit = DlgLoop(d, 2);
+        if (hit == 1 || hit == 2) break;
+        if (hit == 3) o.dl_first = !DlgGet(d, 3);
+        if (hit == 4) o.insecure = !DlgGet(d, 4);
+        if (hit == 5) o.smooth = DlgGet(d, 5);
+        if (hit == 6) o.posters = !DlgGet(d, 6);
+        if (hit == 7) o.depth16 = !DlgGet(d, 7);
+        if (hit == 9 && ChooseFolder(path, (long)sizeof path)) strcpy(o.dlfolder, path);
+    }
+    DisposeDialog(d);
+    PortWin();
+    if (hit == 1)
+    {
+        gOpts = o;
+        Opts10Apply();
+        SavePrefs();
+    }
+}
+
+/* Credits / Help: a Platinum window, TextEdit + a scroll bar, OK */
+static void TextWindow(const char *title, const char *text, Handle res, short w, short h)
+{
+    Rect          b, scr = qd.screenBits.bounds, vr, sr, okr;
+    Str255        t;
+    WindowPtr     win;
+    TEHandle      te;
+    ControlHandle sb, ok;
+    EventRecord   ev;
+    WindowPtr     ww;
+    ControlHandle hc;
+    Point         pt;
+    short         part, l = (short)((scr.right - scr.left - w) / 2), tp = (short)((scr.bottom - scr.top - h) / 3 + 20);
+    short         lines, vis, top = 0, nt;
+    int           done = 0, moved = 0;
+    SetRect(&b, l, tp, l + w, tp + h);
+    CToPStr(title, t);
+    win = NewCWindow(NULL, &b, t, true, movableDBoxProc, (WindowPtr)-1L, false, 0);
+    if (win == NULL) return;
+    SetPort(win);
+    TextFont(1); TextSize(10);                 /* Geneva 10 */
+    SetRect(&vr, 20, 16, (short)(w - 36), (short)(h - 52));
+    te = TENew(&vr, &vr);
+    if (te == NULL) { DisposeWindow(win); PortWin(); return; }
+    if (res != NULL) { HLock(res); TESetText(*res, GetHandleSize(res), te); HUnlock(res); }
+    else TESetText(text, (long)strlen(text), te);
+    SetRect(&sr, (short)(w - 36), 15, (short)(w - 20), (short)(h - 51));
+    lines = (**te).nLines; vis = (short)((vr.bottom - vr.top) / (**te).lineHeight);
+    sb = NewControl(win, &sr, "\p", true, 0, 0, (short)(lines > vis ? lines - vis : 0), scrollBarProc, 0);
+    SetRect(&okr, (short)(w - 96), (short)(h - 36), (short)(w - 20), (short)(h - 16));
+    ok = NewControl(win, &okr, "\pOK", true, 0, 0, 1, pushButProc, 0);
+    while (!done && !gQuit)
+    {
+        if (!WaitNextEvent(everyEvent, &ev, mcs_sleep(moved, 15), NULL)) { moved = StreamPass(); continue; }
+        moved = StreamPass();
+        switch (ev.what)
+        {
+        case updateEvt:
+            if ((WindowPtr)ev.message == win)
+            {
+                BeginUpdate(win); EraseRect(&win->portRect);
+                FrameRect(&vr); TEUpdate(&vr, te); DrawControls(win); EndUpdate(win);
+            }
+            else if ((WindowPtr)ev.message == (WindowPtr)gWin) DoUpdate(gWin);
+            break;
+        case keyDown: case autoKey:
+            nt = (short)(ev.message & charCodeMask);
+            if (nt == 13 || nt == 3 || nt == 27 || (ev.modifiers & cmdKey)) done = 1;
+            break;
+        case mouseDown:
+            part = FindWindow(ev.where, &ww);
+            if (ww != win) { SysBeep(1); break; }
+            if (part == inDrag) { DragWindow(win, ev.where, &qd.screenBits.bounds); break; }
+            if (part != inContent) break;
+            SetPort(win);
+            pt = ev.where; GlobalToLocal(&pt);
+            part = FindControl(pt, win, &hc);
+            if (hc == ok && TrackControl(ok, pt, NULL)) done = 1;
+            else if (hc == sb && part != 0)
+            {
+                if (part == inThumb) (void)TrackControl(sb, pt, NULL);
+                else
+                {
+                    nt = GetControlValue(sb);
+                    nt = (short)(nt + (part == inUpButton ? -1 : part == inDownButton ? 1
+                                      : part == inPageUp ? -(vis - 1) : (vis - 1)));
+                    SetControlValue(sb, nt);
+                }
+                nt = GetControlValue(sb);
+                TEScroll(0, (short)((top - nt) * (**te).lineHeight), te);
+                top = nt;
+            }
+            break;
+        case kHighLevelEvent: (void)AEProcessAppleEvent(&ev); break;
+        }
+    }
+    TEDispose(te);
+    DisposeWindow(win);
+    PortWin();
+}
+
+static const char kCredits[] =
+    "Classic Media Center 1.0 by smithwicks-red.\015\015"
+    "macTLS: TLS 1.2/1.3 for Mac OS 9, built on BearSSL (MIT licence).\015\015"
+    "MC Garamond: EB Garamond, SIL Open Font License 1.1, renamed.\015\015"
+    "H264 Classic / AVCDecLib: FFmpeg code under the LGPL 2.1 or later.\015\015"
+    "h264bsd: Apache License 2.0.\015\015"
+    "Built with AI assistance (Claude). Every build was tested on real Macs.";
+static const char kHelp[] =
+    "Searching. Pick a source with Command-1 to 5 (Internet Archive, PeerTube, YouTube, "
+    "Archive Collections, NASA), type a few words and press Return.\015\015"
+    "Playing. Select a film and press Return or click Play. The dot tells you what to "
+    "expect on this Mac: green plays now, a green ring probably plays, amber may stutter, "
+    "red is too heavy for this processor, grey will not play.\015\015"
+    "Posters. The panel on the right shows the selected film's poster and details. "
+    "Posters are fetched only when you pause on a row, never while a film plays. Turn "
+    "them off in Preferences to save memory.\015\015"
+    "Slow links. Download First (Options menu or Preferences) saves the whole film "
+    "before playing. Stop, Escape or Command-period cancels.\015\015"
+    "Keys. Tab moves between the field and the list; Command-[ goes back; Command-] "
+    "shows more results; Command-L copies the link of the selection.";
+
+static void DoCredits(void) { TextWindow("Credits", kCredits, NULL, 400, 270); }
+static void DoHelp(void)
+{
+    Handle h = GetResource('TEXT', kTextHelp);
+    TextWindow("Classic Media Center Help", kHelp, h, 420, 320);
+}
+
+/* About: the only brushed-metal secondary window. 400x270 GWorld, metal
+   from mc_skin, art 'PICT' 200 (else the icon motif drawn here), links
+   through Internet Config, Credits + OK */
+static void DoAbout10(void)
+{
+    Rect        b, scr = qd.screenBits.bounds, all, art, cr, okr, l1, l2;
+    WindowPtr   win;
+    GWorldPtr   gw = NULL;
+    PixMapHandle pm;
+    McCanvas    cv;
+    McRect      m;
+    PicHandle   pic;
+    Str255      t;
+    EventRecord ev;
+    WindowPtr   ww;
+    Point       pt;
+    short       l = (short)((scr.right - scr.left - 400) / 2), tp = (short)((scr.bottom - scr.top - 270) / 3 + 20);
+    int         done = 0, moved = 0, credits = 0;
+    RGBColor    ink = { 0x1E1E, 0x1E1E, 0x1C1C }, link = { 0x1F1F, 0x4F4F, 0xB8B8 },
+                lcd = { 0x2424, 0x3636, 0x1A1A };
+    SetRect(&all, 0, 0, 400, 270);
+    SetRect(&b, l, tp, l + 400, tp + 270);
+    if (NewGWorld(&gw, 32, &all, NULL, NULL, 0) != noErr) { SkinAbout(); return; }
+    win = NewCWindow(NULL, &b, "\pAbout Classic Media Center", true, plainDBox, (WindowPtr)-1L, false, 0);
+    if (win == NULL) { DisposeGWorld(gw); return; }
+    pm = GetGWorldPixMap(gw);
+    SetRect(&art, 20, 34, 380, 130);
+    SetRect(&l1, 120, 160, 280, 174);
+    SetRect(&l2, 110, 176, 290, 190);
+    SetRect(&cr, 206, 232, 290, 256);
+    SetRect(&okr, 300, 232, 380, 256);
+    while (!done && !gQuit)
+    {
+        if (LockPixels(pm))
+        {
+            mc_canvas_init(&cv, (unsigned char *)GetPixBaseAddr(pm), (long)((**pm).rowBytes & 0x3FFF), 400, 270);
+            mc_rect_set(&m, 0, 0, 400, 270);
+            mc_skin_metal(&cv, &m);
+            mc_skin_frame(&cv, MC_TITLE_H);
+            mc_rect_set(&m, 9, 6, 21, 18); mc_skin_round_button(&cv, &m, 0, MC_ST_NORMAL);
+            pic = GetPicture(kPictAbout);
+            if (pic == NULL)
+            {
+                mc_rect_set(&m, art.left, art.top, art.right, art.bottom);
+                mc_skin_motif(&cv, &m, 1);
+            }
+            mc_rect_set(&m, cr.left, cr.top, cr.right, cr.bottom); mc_skin_button(&cv, &m, MC_BTN_PLAIN, MC_ST_NORMAL);
+            mc_rect_set(&m, okr.left, okr.top, okr.right, okr.bottom); mc_skin_button(&cv, &m, MC_BTN_PRIMARY, MC_ST_NORMAL);
+            SetGWorld(gw, NULL);
+            if (pic != NULL) DrawPicture(pic, &art);
+            TextFont(gFontHead); TextSize(22); RGBForeColor(&lcd);
+            MoveTo(150, 68); CToPStr("Classic Media Center", t); DrawString(t);
+            TextFont(4); TextSize(12);                         /* Monaco */
+            MoveTo(150, 86);
+            CToPStr(MC_VARIANT_G3 ? "version 1.0 \341 G3 build" : "version 1.0 \341 G4 build", t); DrawString(t);
+            TextFont(1); TextSize(10); RGBForeColor(&ink);
+            CToPStr("by smithwicks-red", t); MoveTo((short)(200 - StringWidth(t) / 2), 152); DrawString(t);
+            RGBForeColor(&link); TextFace(underline);
+            CToPStr("github.com/smithwicks-red", t); MoveTo((short)(200 - StringWidth(t) / 2), 170); DrawString(t);
+            CToPStr("smithwicks.freeshell.net", t); MoveTo((short)(200 - StringWidth(t) / 2), 186); DrawString(t);
+            TextFace(0); RGBForeColor(&ink); TextSize(9);
+            CToPStr("macTLS \341 BearSSL \341 EB Garamond \341 H264 Classic \341 h264bsd", t);
+            MoveTo((short)(200 - StringWidth(t) / 2), 206); DrawString(t);
+            CToPStr("Built with AI assistance (Claude)", t);
+            MoveTo((short)(200 - StringWidth(t) / 2), 219); DrawString(t);
+            TextSize(12); TextFont(0);
+            MoveTo(228, 249); DrawString("\pCredits");
+            MoveTo(332, 249); DrawString("\pOK");
+            SetPort(win);
+            CopyBits((BitMap *)*pm, &win->portBits, &all, &all, srcCopy, NULL);
+            UnlockPixels(pm);
+        }
+        for (;;)
+        {
+            if (!WaitNextEvent(everyEvent, &ev, mcs_sleep(moved, 15), NULL)) { moved = StreamPass(); continue; }
+            moved = StreamPass();
+            if (ev.what == updateEvt && (WindowPtr)ev.message == win) { BeginUpdate(win); EndUpdate(win); break; }
+            if (ev.what == updateEvt && (WindowPtr)ev.message == (WindowPtr)gWin) { DoUpdate(gWin); continue; }
+            if (ev.what == kHighLevelEvent) { (void)AEProcessAppleEvent(&ev); continue; }
+            if (ev.what == keyDown) { done = 1; break; }
+            if (ev.what != mouseDown) continue;
+            if (FindWindow(ev.where, &ww) == inDrag || ww != win) { if (ww == win) DragWindow(win, ev.where, &qd.screenBits.bounds); continue; }
+            SetPort(win); pt = ev.where; GlobalToLocal(&pt);
+            if (pt.v < MC_TITLE_H && pt.h < 24) { done = 1; break; }
+            if (pt.v < MC_TITLE_H) { DragWindow(win, ev.where, &qd.screenBits.bounds); continue; }
+            if (PtInRect(pt, &okr)) { done = 1; break; }
+            if (PtInRect(pt, &cr)) { credits = 1; done = 1; break; }
+            if (PtInRect(pt, &l1)) OpenURL("https://github.com/smithwicks-red");
+            if (PtInRect(pt, &l2)) OpenURL("http://smithwicks.freeshell.net");
+        }
+    }
+    DisposeWindow(win);
+    DisposeGWorld(gw);
+    PortWin();
+    if (credits) DoCredits();
+}
+
+/* Copy Link (Cmd-L): the selected film's page */
+static void CopyLink(void)
+{
+    int  row = mcu_selected(&gCtl);
+    char u[300];
+    if (gListMode == 1) row = gItem;
+    if (row < 0 || row >= gSearch.count) { SysBeep(1); return; }
+    if (gSearch.prov == MCP_ID_YOUTUBE) sprintf(u, "https://www.youtube.com/watch?v=%.40s", gSearch.hits[row].identifier);
+    else if (gSearch.prov == MCP_ID_PEERTUBE || gSearch.prov == MCP_ID_NASA) sprintf(u, "%.200s", gSearch.hits[row].identifier);
+    else sprintf(u, "https://archive.org/details/%.200s", gSearch.hits[row].identifier);
+    (void)ZeroScrap();
+    (void)PutScrap((long)strlen(u), 'TEXT', u);
+    UIStatus("Link copied.");
+}
+
 static void SkinMenus(void)
 {
     Str255 p;
@@ -2360,15 +3026,25 @@ static void SkinMenus(void)
     AppendResMenu(gMenuApple, 'DRVR');
     CToPStr("File", p);
     gMenuFile = NewMenu(kMenuFile, p);
-    CToPStr("Quit/Q", p);
+    /* (1.0) File: 1 Search 2 Play 3 Stop 4 Download Selected 5 - 6 Close
+       Window 7 - 8 Quit */
+    CToPStr("Search/F;Play/P;Stop/.;Download Selected/D;(-;Close Window/W;(-;Quit/Q", p);
     AppendMenu(gMenuFile, p);
     CToPStr("Edit", p);
     gMenuEdit = NewMenu(kMenuEdit, p);
-    CToPStr("Undo/Z;(-;Cut/X;Copy/C;Paste/V;Clear;Select All/A", p);
+    /* (1.0) + 8 - 9 Copy Link 10 - 11 Preferences... (Cmd-; via SetItemCmd:
+       ';' is a separator in AppendMenu strings) */
+    CToPStr("Undo/Z;(-;Cut/X;Copy/C;Paste/V;Clear;Select All/A;(-;Copy Link/L;(-;Preferences\311", p);
     AppendMenu(gMenuEdit, p);
+    SetItemCmd(gMenuEdit, 11, ';');
+    CToPStr("Help", p);
+    gMenuHelp = NewMenu(kMenuHelp, p);
+    CToPStr("Classic Media Center Help/?", p);
+    AppendMenu(gMenuHelp, p);
     InsertMenu(gMenuApple, 0);
     InsertMenu(gMenuFile, 0);
     InsertMenu(gMenuEdit, 0);
+    InsertMenu(gMenuHelp, 0);
     DrawMenuBar();
 }
 
@@ -2390,7 +3066,7 @@ static void SkinMenu(long mr)
     switch (menu)
     {
     case kMenuApple:
-        if (item == 1) SkinAbout();
+        if (item == 1) DoAbout10();             /* (1.0) metal About */
         else
         {
             GetMenuItemText(gMenuApple, item, name);
@@ -2398,8 +3074,21 @@ static void SkinMenu(long mr)
             PortWin();
         }
         break;
-    case kMenuFile:
-        if (item == 1) (void)mcu_quit(&gCtl);   /* CbQuit -> DoQuit */
+    case kMenuFile:                             /* (1.0) */
+        if (item == 1) (void)mcu_key(&gCtl, MC_K_TAB, 0), (void)0;
+        if (item == 2) (void)mcu_key(&gCtl, 'p', MC_MOD_CMD);
+        if (item == 3) (void)mcu_key(&gCtl, '.', MC_MOD_CMD);
+        if (item == 4 && !gBusy)
+        {   /* this one film: download first */
+            int was = gOpts.dl_first;
+            gOpts.dl_first = 1; Opts10Apply();
+            (void)mcu_key(&gCtl, 'p', MC_MOD_CMD);
+            gOpts.dl_first = was; Opts10Apply();
+        }
+        if (item == 6 || item == 8) (void)mcu_quit(&gCtl);   /* CbQuit -> DoQuit */
+        break;
+    case kMenuHelp:
+        DoHelp();
         break;
     case kMenuSource:                           /* (0.7) */
         SrcMenuPick(item);
@@ -2414,6 +3103,8 @@ static void SkinMenu(long mr)
         if (item == 5) (void)mcu_edit(&gCtl, MC_ACT_PASTE);
         if (item == 7) (void)mcu_edit(&gCtl, MC_ACT_SELALL);
         if (item == 6 && !gBusy && gTE != NULL) { TEBegin(); TEDelete(gTE); TEEnd(); }
+        if (item == 9) CopyLink();              /* (1.0) */
+        if (item == 11) DoPrefs();
         break;
     }
     HiliteMenu(0);
@@ -2583,6 +3274,13 @@ static void SkinOsEvent(EventRecord *ev)
 static void SkinNull(void)
 {
     Rect fr;
+    if (gSkin)                                  /* (1.0) details + posters */
+    {
+        DetailsSync();
+        PosterPump();
+        PosterState();
+        if (!mc_rect_empty10(&gCtl.ui.dirty)) SkinFlush();
+    }
     if (gTE == NULL || !gCtl.te_on) return;
     TEBegin();
     TEIdle(gTE);
@@ -2672,10 +3370,10 @@ static OSErr WriteDump(int n)
     (void)SetEOF(ref, 0);
     if (!LockPixels(pm)) { FSClose(ref); return memFullErr; }
     base = GetPixBaseAddr(pm);
-    mc_dump_header(h, MC_WIN_W, MC_WIN_H, rb);
+    mc_dump_header(h, mc_ui_win_w(), mc_ui_win_h(), rb);
     cnt = MC_DUMP_HDR;
     err = FSWrite(ref, &cnt, h);
-    for (y = 0; y < MC_WIN_H && err == noErr; y++)
+    for (y = 0; y < mc_ui_win_h() && err == noErr; y++)
     {
         cnt = rb;
         err = FSWrite(ref, &cnt, base + y * rb);
@@ -2689,7 +3387,7 @@ static int MakeGWorld(void)
 {
     Rect  r;
     OSErr err;
-    SetRect(&r, 0, 0, MC_WIN_W, MC_WIN_H);
+    SetRect(&r, 0, 0, mc_ui_win_w(), mc_ui_win_h());
     err = NewGWorld(&gGW, 32, &r, NULL, NULL, useTempMem);
     if (err != noErr || gGW == NULL)
     {
@@ -2716,7 +3414,7 @@ static OSErr DumpScene(int n)
         return errAEEventNotHandled;
     }
     GetGWorld(&sp, &sd);
-    mc_rect_set(&all, 0, 0, MC_WIN_W, MC_WIN_H);
+    mc_rect_set(&all, 0, 0, mc_ui_win_w(), mc_ui_win_h());
     if (n == MC_DEMO_LIVE) SkinFlush();
     else if (n == MC_DEMO_FONTTEST) SkinPaint(NULL, 1, &all);
     else
@@ -2743,6 +3441,14 @@ static OSErr DumpScene(int n)
     return err;
 }
 
+/* (1.0) a demo scene may select the 0.8 layout: back to the app's */
+static OSErr DumpScene10(int n)
+{
+    OSErr err = DumpScene(n);
+    mc_ui_layout(gSkin);
+    return err;
+}
+
 static pascal OSErr AEDump(const AppleEvent *e, AppleEvent *r, long refcon)
 {
     long     n = -1;
@@ -2753,7 +3459,7 @@ static pascal OSErr AEDump(const AppleEvent *e, AppleEvent *r, long refcon)
     err = AEGetParamPtr(e, keyDirectObject, typeLongInteger, &t, &n,
                         (Size)sizeof n, &sz);
     if (err != noErr) return err;
-    return DumpScene((int)n);
+    return DumpScene10((int)n);
 }
 
 /* ---------------- open / close ---------------- */
@@ -2774,6 +3480,7 @@ static int SkinOpen(void)
     GDHandle gd = GetMainDevice();
 
     gAppRes = CurResFile();
+    mc_ui_layout(1);                            /* (1.0) 640x460 */
     if (gd != NULL) depth = (**(**gd).gdPMap).pixelSize;
     if (!DepthOK())
     {
@@ -2783,15 +3490,17 @@ static int SkinOpen(void)
     }
     if (!MakeGWorld())
     {
-        Say("Window: the 0.5u dialog (no memory for the 480x360 GWorld).\n");
+        Say("Window: the 0.5u dialog (no memory for the 640x460 GWorld).\n");
         return 0;
     }
     SkinFonts();
     SkinSmoothing();
-    left = (short)((scr.right - scr.left - MC_WIN_W) / 2);
-    top  = (short)((scr.bottom - scr.top - MC_WIN_H) / 3 + 20);
-    if (top < 44) top = 44;
-    SetRect(&b, left, top, left + MC_WIN_W, top + MC_WIN_H);
+    left = (short)((scr.right - scr.left - mc_ui_win_w()) / 2);
+    /* (1.0) 800x600: (80,80), 60 px under the menu bar; 640x480: (0,20) */
+    top  = (short)(20 + (scr.bottom - scr.top - 20 - mc_ui_win_h()) / 2);
+    if (top < 20 + MC_TITLE_H - 24) top = 20;
+    if (left < 0) left = 0;
+    SetRect(&b, left, top, left + mc_ui_win_w(), top + mc_ui_win_h());
     proc = plainDBox;
     CToPStr("Classic Media Center", title);
     gWin = NewCWindow(NULL, &b, title, false, proc, (WindowPtr)-1L, false, 0);
@@ -2828,6 +3537,8 @@ static int SkinOpen(void)
     cb.options = NULL;
     cb.source = CbSource;                   /* (0.7) */
     mcu_init(&gCtl, &cb);
+    PosterInit();                               /* (1.0) */
+    Opts10Apply();
     {
         int i;
         for (i = 0; i < gNSrc; i++)
