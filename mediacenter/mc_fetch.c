@@ -1708,6 +1708,7 @@ int mcf_hook_run(McfEnv *e, const McHook *h, McSearch *s, McMeta *m,
       h->insecure ? " +insecure" : "", h->confirm ? " +confirm" : "",
       h->list ? " +list" : "");
     if (h->stay) L(e, " +stay");                              /* (0.7) */
+    if (h->select > 0) L(e, " +select %d", h->select);        /* (F11) */
     if (h->file > 0) L(e, " +file %d", h->file);
     if (h->source[0] != 0) L(e, " +source %s", h->source);   /* (0.7a) */
     if (h->sub[0] != 0) L(e, " +collection %s", h->sub);     /* (0.7d) */
@@ -1729,10 +1730,11 @@ int mcf_hook_run(McfEnv *e, const McHook *h, McSearch *s, McMeta *m,
         if (n == 0) Copy(e->message, "Nothing found.", sizeof e->message);
         return Fail(e, e->message[0] ? e->message : "Search failed.");
     }
-    if (h->stay) return 0;     /* (0.7) the app shows the list and waits */
+    if (h->stay && !h->list) return 0;     /* (0.7) the app shows the list and waits */
     if (!h->list && h->file <= 0)
         return mcf_play_item(e, &s->hits[0], m, urls);   /* 0.2 way */
     if (mcf_open_item(e, &s->hits[0], m) != 0) return -1;
+    if (h->stay) return 0;     /* (F11) "list" + "stay": the files are logged first, then the window stays */
     if (h->list && h->file <= 0) return 0;
     if (h->file > m->nfiles)
     {

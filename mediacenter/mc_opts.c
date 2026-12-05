@@ -181,3 +181,9 @@ int mcv_altivec_from_ppcf(unsigned long ppcf)
 {
     return (ppcf & (1UL << 4)) != 0;      /* gestaltPowerPCHasVectorInstructions */
 }
+
+short mo_text_font(short id280, short fallback) { return id280 != 0 ? id280 : fallback; }
+int   mo_help_item_hit(int menu, int item, int helpItem)
+{
+    return menu == MO_HELP_MENU_ID && helpItem > 0 && item == helpItem;
+}

@@ -17,12 +17,14 @@
 #define MC_WIN_W   480
 #define MC_WIN_H   360
 #define MC_TITLE_H 24
+#define MC_TITLE10_H 26       /* (F11) the 1.0 title strip: 16 pt MC Garamond */
 /* (1.0) the 1.0 window: fixed 640x460, fits 800x600 under the menu bar
    (800x580 work area) with 80 px margins. mc_ui_layout(1) selects it;
    0 = the 0.6-0.8 480x360 layout (the old demo scenes keep their
    goldens). The app selects 1 once at start-up. */
 #define MC_WIN10_W 640
 #define MC_WIN10_H 460
+#define MC_DESC_COLS 32      /* (F11) details description: chars per line (168 px of 12 pt Garamond Text) */
 #define MC_POSTER_W 168
 #define MC_POSTER_H 112
 
@@ -178,6 +180,7 @@ void mc_ui_layout(int v10);
 int  mc_ui_layout_v10(void);
 int  mc_ui_win_w(void);
 int  mc_ui_win_h(void);
+int  mc_ui_title_h(void);   /* (F11) 26 in the 1.0 layout, else 24 */
 /* (1.0) the poster rect (168x112) inside the details panel */
 void mc_ui_poster_rect(McRect *r);
 /* (1.0) split text into two lines of at most cols characters at word

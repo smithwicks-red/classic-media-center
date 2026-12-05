@@ -133,7 +133,7 @@ static const char *const kScene[MC_DEMO_SCENES] =
     "1_search", "2_results", "2b_results_play_pressed", "3_files",
     "4_download", "5_confirm", "5b_error", "6_streaming", "6b_quit_warning", "7_inactive",
     "8_youtube_results", "9_collections_browse", "10_nasa_results", "11_youtube_search",
-    "20_v10_ia_files", "21_v10_youtube", "22_v10_idle", "23_v10_marks"
+    "20_v10_ia_files", "21_v10_youtube", "22_v10_idle", "23_v10_marks", "24_v10_longest"
 };
 
 /* (0.7) source scenes: placeholder rows (title, who, length) */
@@ -261,6 +261,15 @@ static void v10_rows(McUi *ui, const V10Row *r, int n, int screen)
     ui->focus = MC_FOC_LIST;
 }
 
+static const V10Row kV10Long[] =
+{
+    { "A very long title that has to be truncated with an ellipsis at the column edge", "9:59:59", MC_DOT_NO, 0, "will not play" },
+    { "Second row, the widest marks", "6:02:11", MC_DOT_OK_GUESS, 0, "plays now?" },
+    { "Third row: stutter", "1:02:03", MC_DOT_OK, MC_NOTE_STUTTER, "may stutter" },
+    { "Fourth row: heavy", "88:88", MC_DOT_OK, MC_NOTE_HEAVY, "too heavy" },
+    { "Fifth row: plays now", "0:59", MC_DOT_OK, 0, "plays now" }
+};
+
 static void v10_scene(int k, McUi *ui)
 {
     cpy(ui->src_label, k == 15 ? "YouTube" : "Internet Archive", sizeof ui->src_label);
@@ -279,7 +288,7 @@ static void v10_scene(int k, McUi *ui)
         cpy(ui->det_meta1, "1965 \341 63:40 \341 640x480", sizeof ui->det_meta1);
         cpy(ui->det_meta2, "H.264 High \341 376 MB", sizeof ui->det_meta2);
         mc_ui_wrap2("The first pilot, with Jeffrey Hunter as Captain Pike; unaired until 1988. Colour print.",
-                    38, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+                    MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         cpy(ui->det_mark, "plays now on this G4", sizeof ui->det_mark);
         ui->det_dot = MC_DOT_OK;
         ui->poster = MC_PST_IMAGE;
@@ -300,7 +309,7 @@ static void v10_scene(int k, McUi *ui)
         cpy(ui->det_meta1, "2019 \341 4:55 \341 640x360", sizeof ui->det_meta1);
         cpy(ui->det_meta2, "H.264 Baseline \341 18 MB", sizeof ui->det_meta2);
         mc_ui_wrap2("Sixteen-millimetre footage from the descent camera, cleaned and re-timed.",
-                    38, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+                    MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         cpy(ui->det_mark, "plays now on this G4", sizeof ui->det_mark);
         ui->det_dot = MC_DOT_OK;
         ui->poster = MC_PST_LOADING;
@@ -315,6 +324,25 @@ static void v10_scene(int k, McUi *ui)
         lcd(ui, "Ready.", "", "", -1, 0);
         cpy(ui->lcd_hint, "Type a search above. Options \310 Download First helps on slow links.",
             sizeof ui->lcd_hint);
+        break;
+    case 18:                    /* (F11) longest strings: every box at its widest */
+        cpy(ui->src_label, "Archive Collections", sizeof ui->src_label);
+        cpy(ui->sub_label, "Moving Image Archive", sizeof ui->sub_label);
+        cpy(ui->field, "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww", sizeof ui->field);
+        cpy(ui->heading, "Collection: Prelinger Archives", sizeof ui->heading);
+        cpy(ui->head_right, "50 video files", sizeof ui->head_right);
+        v10_rows(ui, kV10Long, (int)(sizeof kV10Long / sizeof kV10Long[0]), MC_SCR_FILES);
+        ui->sel = 0;
+        cpy(ui->det_title, "A very long film title that must not run out of its panel", sizeof ui->det_title);
+        cpy(ui->det_meta1, "1966 \341 1:02:03 \341 1920x1080", sizeof ui->det_meta1);
+        cpy(ui->det_meta2, "H.264 Baseline \341 1.94 GB", sizeof ui->det_meta2);
+        mc_ui_wrap2("A rather long description that keeps going well past two lines of the details panel, so the second line must end with an ellipsis.",
+                    MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+        cpy(ui->det_mark, "may stutter on this G3", sizeof ui->det_mark);
+        ui->det_dot = MC_DOT_WARN;
+        ui->poster = MC_PST_LOADING; ui->poster_prog = 500;
+        lcd(ui, "Predicted 12.2 fps painted of 29.97 on this G3 (500 MHz) and more", "", "1426 KB/s", 500, MC_GLYPH_WARN);
+        cpy(ui->lcd_hint, "A hint line that is far longer than the LCD can hold in one line, so it is cut in the middle with an ellipsis, as the drawing code does", sizeof ui->lcd_hint);
         break;
     default:                    /* 17: every mark, G3 build, inactive poster off */
         cpy(ui->heading, "Marks on a G3", sizeof ui->heading);

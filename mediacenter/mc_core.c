@@ -1156,6 +1156,14 @@ int mc_hook_parse(const char *text, McHook *h)
                 else if (mc_word_at(s, "confirm")) h->confirm = 1;
                 else if (mc_word_at(s, "list")) h->list = 1;
                 else if (mc_word_at(s, "stay")) h->stay = 1;    /* (0.7) */
+                else if (mc_word_at(s, "select"))
+                {   /* (F11) "select N" (1-based) */
+                    const char *d = s + 6;
+                    long v = 0;
+                    while (d < e && (*d == ' ' || *d == '\t')) d++;
+                    while (d < e && *d >= '0' && *d <= '9' && v < 1000) v = v * 10 + (*d++ - '0');
+                    if (v > 0 && v < 1000) h->select = (int)v;
+                }
                 else if (mc_word_at(s, "serve") || mc_word_at(s, "stop"))
                 {   /* (0.5s) "serve N" / "stop N" (seconds) */
                     int isStop = mc_word_at(s, "stop");

@@ -269,3 +269,18 @@ int mpo_dur_decode(const unsigned char *data, long n, void **img)
     *img = mpo_dur_img(d);
     return 0;
 }
+
+void mpo_url_host(const char *url, char *out, int max)
+{
+    const char *p = strstr(url, "://");
+    int n = 0;
+    if (max <= 0) return;
+    p = p != NULL ? p + 3 : url;
+    {   /* skip user:pass@ (before the first / ? #) */
+        const char *q = p, *at = NULL;
+        while (*q != 0 && *q != '/' && *q != '?' && *q != '#') { if (*q == '@') at = q; q++; }
+        if (at != NULL) p = at + 1;
+    }
+    while (*p != 0 && *p != '/' && *p != '?' && *p != '#' && *p != ':' && n < max - 1) out[n++] = *p++;
+    out[n] = 0;
+}

@@ -29,6 +29,12 @@ typedef pascal void (*ControlActionUPP)(ControlHandle c, short part);
 #define kControlPageUpPart 22
 #define kControlPageDownPart 23
 #define kControlIndicatorPart 129
+/* (F11) UI 3.4: Balloons.h and the control font style */
+#define kHMHelpMenuID (-16490)
+OSErr HMGetHelpMenuHandle(MenuHandle *mh);
+typedef struct { short flags; short font; short size; short style; short mode; short just; RGBColor foreColor; RGBColor backColor; } ControlFontStyleRec;
+#define kControlUseFontMask 1
+#define kControlUseSizeMask 4
 #define typeFSS 'fss '
 #define movableDBoxProc 5
 #define keyDownMask 8

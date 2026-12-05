@@ -359,6 +359,8 @@ typedef struct
     /* (0.7) "stay": search, show the results in the window, play
        nothing, quit only on a Quit Apple event (screenshots) */
     int  stay;
+    /* (F11) "select N": with "stay", select result row N (1-based) as a click would: details + poster */
+    int  select;
 } McHook;
 /* text = the whole file (CR, LF or CRLF lines). 1 = there is a query
    (0.7: or a "collection ID" / a "query" line with no words: browse;

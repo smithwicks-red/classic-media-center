@@ -81,4 +81,10 @@ void mcv_banner(int variant_g3, int cpu_g3, int has_altivec, char *out, long out
 /* 'ppcf' value -> AltiVec bit */
 int  mcv_altivec_from_ppcf(unsigned long ppcf);
 
+/* (F11) the text font: MC Garamond Text (FOND 280) if the Font Manager has it, else the fallback (Geneva) */
+short mo_text_font(short id280, short fallback);
+/* (F11) the app's item in the system Help menu: menu id kHMHelpMenuID (-16490) and our item index (> 0) */
+#define MO_HELP_MENU_ID (-16490)
+int   mo_help_item_hit(int menu, int item, int helpItem);
+
 #endif

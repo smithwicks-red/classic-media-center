@@ -61,6 +61,8 @@ typedef struct McPoster
 
 void  mpo_init(McPoster *p, const McPosterOps *ops);
 void  mpo_free(McPoster *p);                      /* releases the cache */
+/* (F11) the host part of a URL (no scheme, userinfo, port, path or query) for log lines */
+void  mpo_url_host(const char *url, char *out, int max);
 void  mpo_enable(McPoster *p, int on);            /* off: cache emptied */
 /* the selection changed: url "" = no poster for this row */
 void  mpo_select(McPoster *p, const char *url, unsigned long now);

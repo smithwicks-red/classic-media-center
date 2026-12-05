@@ -21,6 +21,9 @@ FONTS = {
     "SERIF": (f"{DJ}/DejaVuSerifCondensed.ttf", 1.0, 0.92),
     # (1.0) MC_F_MONO: Monaco 12 stand-in
     "MONO": (f"{DJ}/DejaVuSansMono.ttf", 1.0, 0.86),
+    # (F11) 1.0 scenes: the Mac sizes are the pixel em (72 dpi), so scale 1.0
+    "G10": (os.environ.get("MC_FONT_TTF", os.path.join(HERE, "..", "..", "font", "MCGaramond-Regular.ttf")), 1.00, 1.00),
+    "TX": (os.environ.get("MC_FONT_TEXT_TTF", os.path.join(HERE, "..", "..", "font", "MCGaramondText-Regular.ttf")), 1.00, 1.00),
 }
 _cache = {}
 
@@ -32,6 +35,11 @@ def font(key, px):
     return _cache[k], xs
 
 def role_font(role, serif):
+    if W == 640:   # (F11) 1.0: EB Garamond throughout, only the LCD (Monaco) and the "!" keep other faces
+        if role in (0, 1):
+            return "G10"
+        if role in (2, 3, 4, 5, 10):
+            return "TX"
     if role == 11:
         return "MONO"
     if role == 10:

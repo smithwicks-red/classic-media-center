@@ -106,7 +106,7 @@ static void render_tiled(const McUi *ui, int n, unsigned char *pix)
 
 static const int kList[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, MC_DEMO_FONTTEST,
                              10, 11, 12, 13,     /* (0.7) sources */
-                             14, 15, 16, 17 };   /* (1.0) 640x460 */
+                             14, 15, 16, 17, 18 };   /* (1.0) 640x460 */
 #define NLIST ((int)(sizeof kList / sizeof kList[0]))
 
 static int scene_runs(const McUi *ui, int n, const McRect *all)

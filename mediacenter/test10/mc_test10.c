@@ -491,13 +491,74 @@ static void t_f10(void)
             n = mc_ui_runs(&ui, &all, runs, 200);
             for (i2 = 0; i2 < n; i2++)
             {
-                if (runs[i2].text[0] && runs[i2].size < 9) small++;
-                if (runs[i2].box.t == 370 && runs[i2].text[0] && runs[i2].role == MC_F_SMALL && runs[i2].size == 9) lcd2++;
+                if (runs[i2].text[0] && runs[i2].size < 12) small++;
+                if (runs[i2].box.t == 374 && runs[i2].text[0] && runs[i2].role == MC_F_MONO && runs[i2].size == 12) lcd2++;
             }
         }
-        CHECK(small == 0, "f10 r15: no text run smaller than 9 pt");
-        CHECK(lcd2 >= 2, "f10 r15: the LCD second line is Geneva 9");
+        CHECK(small == 0, "f11 T3: no text run smaller than 12 pt (1.0 layout)");
+        CHECK(lcd2 >= 2, "f11 T2: the LCD second line is Monaco 12");
     }
+}
+
+
+/* (F11) typography: 26-px title, minimum 12 pt in every scene, Help menu item, font fallback,
+   the hook words select/list+stay, URL hosts for the log */
+static void t_f11(void)
+{
+    static McUi ui;
+    static McRun runs[200];
+    McRect all;
+    McHook h;
+    char host[64];
+    int  k, i, n, tiny = 0, nrun = 0, titleok = 0, w;
+    CHECK(mo_text_font(280, 1) == 280, "f11: MC Garamond Text found -> its id");
+    CHECK(mo_text_font(0, 1) == 1, "f11: MC Garamond Text missing -> Geneva (fallback path)");
+    CHECK(mo_help_item_hit(MO_HELP_MENU_ID, 5, 5) == 1, "f11 F1: our item in the system Help menu");
+    CHECK(mo_help_item_hit(MO_HELP_MENU_ID, 4, 5) == 0, "f11 F1: another Help item is not ours");
+    CHECK(mo_help_item_hit(129, 5, 5) == 0, "f11 F1: another menu");
+    CHECK(mo_help_item_hit(MO_HELP_MENU_ID, 1, 0) == 0, "f11 F1: no item appended -> never");
+    for (k = MC_DEMO_V10_FIRST; k < MC_DEMO_SCENES; k++)
+    {
+        CHECK(mc_demo_scene(k, &ui) == 0, "f11: scene builds");
+        mc_rect_set(&all, 0, 0, mc_ui_win_w(), mc_ui_win_h());
+        n = mc_ui_runs(&ui, &all, runs, 200);
+        for (i = 0; i < n; i++)
+        {
+            if (!runs[i].text[0]) continue;
+            nrun++;
+            if (runs[i].size < 12) tiny++;
+            if (runs[i].role == MC_F_TITLE && runs[i].size == 16 && runs[i].box.b == 26) titleok++;
+            if (runs[i].role == MC_F_SMALL) tiny++;   /* Geneva 9/10 role is gone from the 1.0 layout */
+        }
+    }
+    CHECK(nrun > 100 && tiny == 0, "f11 T3: every run of every 1.0 scene (LCD, buttons, details too) is >= 12 pt");
+    CHECK(titleok == MC_DEMO_SCENES - MC_DEMO_V10_FIRST, "f11 T1: the title is 16 pt in a 26-px strip");
+    mc_ui_layout(1);
+    CHECK(mc_ui_title_h() == 26 && mc_ui_win_w() == 640 && mc_ui_win_h() == 460, "f11 T1: 26-px title, window still 640x460");
+    for (w = W_FIELD; w < W_COUNT; w++)
+    {
+        const McRect *r = mc_ui_rect(w);
+        if (r->r == 0) continue;
+        CHECK(r->t >= 26 && r->b <= 460 - 16, "f11 T1: every widget clears the title and keeps a 16-px bottom margin");
+    }
+    mc_ui_layout(0);
+    CHECK(mc_ui_title_h() == 24, "f11: the 0.6 layout keeps its 24-px strip");
+    mc_ui_layout(1);
+    mpo_url_host("https://archive.org/services/img/popeye?x=1&token=SECRET", host, sizeof host);
+    CHECK(strcmp(host, "archive.org") == 0, "f11 F3: host only, no path or query");
+    mpo_url_host("http://user:pw@media.example.org:8080/a/b.jpg", host, sizeof host);
+    CHECK(strcmp(host, "media.example.org") == 0, "f11 F3: no userinfo, no port");
+    mpo_url_host("https://x.example/?q=a@b", host, sizeof host);
+    CHECK(strcmp(host, "x.example") == 0, "f11 F3: '@' in a query is not userinfo");
+    mpo_url_host("", host, sizeof host);
+    CHECK(host[0] == 0, "f11 F3: empty URL");
+    CHECK(mc_hook_parse("apollo\nstay\nselect 3\n", &h) == 1 && h.stay == 1 && h.select == 3, "f11 F4: select N parsed");
+    CHECK(mc_hook_parse("apollo\nlist\nstay\nselect 12", &h) == 1 && h.list == 1 && h.stay == 1 && h.select == 12, "f11 F4: list + stay + select");
+    CHECK(mc_hook_parse("apollo\nstay\nselect 0", &h) == 1 && h.select == 0, "f11 F4: select 0 ignored");
+    CHECK(mc_hook_parse("apollo\nstay\nselect x", &h) == 1 && h.select == 0, "f11 F4: select needs a number");
+    CHECK(mc_hook_parse("apollo\nstay\nselect 5000", &h) == 1 && h.select == 0, "f11 F4: select out of range ignored");
+    CHECK(mc_hook_parse("query select 3 words\nstay", &h) == 1 && h.select == 0 && strcmp(h.query, "select 3 words") == 0, "f11 F4: 'select' inside query words is a word");
+    CHECK(mc_hook_parse("apollo", &h) == 1 && h.select == 0, "f11 F4: default no selection");
 }
 
 int main(void)
@@ -510,6 +571,7 @@ int main(void)
     t_verdict();
     t_layout();
     t_f10();
+    t_f11();
     printf("mc_test10 (MC_VARIANT_G3=%d): %d passed, %d failed\n", MC_VARIANT_G3, gPass, gFail);
     return gFail != 0;
 }

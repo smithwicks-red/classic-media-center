@@ -188,6 +188,7 @@
 #include <QuickTimeComponents.h> /* (1.0 guest fix) GraphicsImport* */
 #include <InternetConfig.h>      /* (1.0 guest fix) ICStart/ICLaunchURL */
 #include <Navigation.h>          /* (1.0 guest fix) NavChooseFolder */
+#include <Balloons.h>             /* (F11) HMGetHelpMenuHandle, kHMHelpMenuID (UI 3.4) */
 #include <ControlDefinitions.h>  /* (1.0 guest fix) UI 3.4: scrollBarProc, pushButProc, kControl*Part live here; old part names need OLDROUTINENAMES */
 
 /* ---------------- dialog items ---------------- */
@@ -254,7 +255,8 @@ static Rect       gCopy;              /* GWorld area still to CopyBits   */
 static short      gCaretWas = -1;
 
 static void SkinFlush(void);
-static MenuHandle gMenuHelp = NULL;              /* (1.0) */
+static MenuHandle gMenuHelp = NULL;              /* (F11) the SYSTEM Help menu */
+static short      gHelpItem = 0;                 /* (F11) index of our item in it */
 static void PosterBlit(void);
 static int mc_rect_empty10(const McRect *r) { return r->r <= r->l || r->b <= r->t; }
 static void DepthBackgroundPoll(void);           /* (fix 1+2) */
@@ -1498,6 +1500,9 @@ static void SkinOsEvent(EventRecord *ev);
 #define kFieldMax 255         /* gTerms is 256                           */
 
 static short gFontHead = 0, gFontUI = 1, gFontSmall = 1, gFontBtn = 0;
+static short gFontText = 0;   /* (F11) MC Garamond Text 12 (FOND 280), else Geneva */
+static short gFontMono = 4;   /* (F11) Monaco: the LCD */
+static int   gTextFound = 0, gTextFromApp = 0;
 static short gFontTest[3];    /* MC Garamond, Hoefler Text, Palatino     */
 static short gChainId[4];
 static char  gFontHeadName[40] = "Geneva (no serif found)";
@@ -1585,6 +1590,20 @@ static void SkinFonts(void)
     gFontSmall = FontNamed("Geneva");
     if (gFontSmall == 0) gFontSmall = applFont;
     gFontUI = gFontSmall;
+    /* (F11) MC Garamond Text (FOND/sfnt 280, the regular-width face) for every UI text but the LCD; Geneva
+       when it is missing. The Font Manager finds it in this application's resource fork like 279. */
+    gFontText = FontNamed("MC Garamond Text");
+    gTextFound = (gFontText != 0);
+    gFontText = mo_text_font(gFontText, gFontSmall);   /* (F11) Geneva when 280 is missing */
+    gFontUI = gFontText;
+    gFontBtn = gFontText;
+    gFontMono = FontNamed("Monaco");
+    if (gFontMono == 0) gFontMono = 4;
+    CToPStr("MC Garamond Text", p);
+    SetResLoad(false);
+    h = GetNamedResource('FOND', p);
+    SetResLoad(true);
+    gTextFromApp = (h != NULL && HomeResFile(h) == gAppRes);
     CToPStr("MC Garamond", p);
     SetResLoad(false);
     h = GetNamedResource('FOND', p);
@@ -1639,7 +1658,8 @@ static short RoleFont(int role, short *face)
     case MC_F_TITLE: case MC_F_HEAD: return gFontHead;
     case MC_F_UIBOLD: *face = bold; return gFontUI;
     case MC_F_UI: return gFontUI;
-    case MC_F_BTN: return gFontBtn;   /* (0.6.1) plain Charcoal */
+    case MC_F_BTN: return gFontBtn;   /* (F11) MC Garamond Text, plain (Geneva if missing) */
+    case MC_F_MONO: return gFontMono; /* (F11) the LCD: Monaco */
     case MC_F_LCDB: *face = bold; return gFontSmall;
     case MC_F_TEST_MCG:  return gFontTest[0] ? gFontTest[0] : applFont;
     case MC_F_TEST_HOEF: return gFontTest[1] ? gFontTest[1] : applFont;
@@ -2406,7 +2426,6 @@ static void SkinPopup(int w)
    new menus. Mac-only; portable halves in mc_poster.c / mc_core.c /
    mc_opts.c / mc_layout.c (host-tested, test10). NEEDS-GUEST: all of it.
    ===================================================================== */
-#define kMenuHelp   133
 #define kTextHelp   129            /* 'TEXT' 129: the Help text (optional)  */
 #define kPictAbout  200            /* 'PICT' 200: the About art (D3)        */
 
@@ -2456,7 +2475,7 @@ static void CopyTo(char *dst, const char *src, long max)
 
 /* QuickTime GraphicsImporter from a handle data ref, drawn ONCE into a
    168x112 GWorld at screen depth (0), letterboxed on #1E1E1C */
-static int PoDecode(void *r, const unsigned char *d, long n, void **img)
+static int PoDecode0(void *r, const unsigned char *d, long n, void **img)
 {
     Handle      h = NULL, ref = NULL;
     ComponentInstance gi = NULL;
@@ -2514,6 +2533,17 @@ static int PoDecode(void *r, const unsigned char *d, long n, void **img)
     *img = gw;
     return 0;
 }
+/* (F11 F3) decode with a short log line: bytes in, ms, result */
+static int PoDecode(void *r, const unsigned char *d, long n, void **img)
+{
+    unsigned long t0 = (unsigned long)TickCount();
+    int           rc = PoDecode0(r, d, n, img);
+    char          lg[100];
+    sprintf(lg, "Poster: decode %ld bytes -> %s in %lu ms\n", n, rc == 0 ? "image" : "FAILED (fallback art)",
+            ((unsigned long)TickCount() - t0) * 1000UL / 60UL);
+    LogOnly(lg);
+    return rc;
+}
 static void PoRelease(void *r, void *img) { (void)r; if (img != NULL) DisposeGWorld((GWorldPtr)img); }
 
 /* mcf_get body sink: keep at most 64 KB */
@@ -2561,17 +2591,30 @@ static void PoRun(PoJob *j)
     e.idle = PoIdle;                           /* ... with the quiet, event-serving idle */
     e.timeout_ticks = MPO_STAGE_TICKS;         /* 8 s per stage, not 30 s */
     gPoCur = j;
+    {   /* (F11 F3) the host only: the URL's query string can carry addresses */
+        char host[48], lg[140];
+        mpo_url_host(j->url, host, (int)sizeof host);
+        sprintf(lg, "Poster: fetch %s %s (%s)\n", j == &gMeJob ? "meta" : "image", host, mcp_current()->key);
+        LogOnly(lg);
+    }
     HLock(gPosterData);
     rc = mcf_get(&e, j->url, (HC_BodyProc)PoBody, NULL);
     gPoCur = NULL;
-    if (j->cancel) { HUnlock(gPosterData); return; }       /* reselected: the machine moved on */
+    if (j->cancel) { HUnlock(gPosterData); LogOnly("Poster: cancelled (reselected)\n"); return; }       /* reselected: the machine moved on */
     if (rc == MCF_ERR_CANCEL)                              /* (F10 R10#2) a click/key/blocked: SETTLING again */
     {
+        LogOnly("Poster: cancelled (click, key or a film started)\n");
         HUnlock(gPosterData);
         mpo_cancelled(&j->mp, (unsigned long)TickCount());
         return;
     }
     if (gPosterLen <= MPO_MAX_BYTES) (*gPosterData)[gPosterLen] = 0;      /* the metadata parser wants a C string */
+    {
+        char lg[100];
+        if (rc == 0) sprintf(lg, "Poster: %ld bytes received\n", gPosterLen);
+        else sprintf(lg, "Poster: fallback art (fetch failed, error %d, %ld bytes)\n", rc, gPosterLen);
+        LogOnly(lg);
+    }
     mpo_done(&j->mp, rc == 0, (const unsigned char *)*gPosterData, gPosterLen);
     HUnlock(gPosterData);
 }
@@ -2589,6 +2632,7 @@ static void DurApply(void)
     d = mpo_dur_of(mpo_image(&gMeJob.mp));
     if (d <= 0 || gSearch.hits[gMeRow].dur_s > 0) return;
     gSearch.hits[gMeRow].dur_s = d;
+    { char lg[80]; sprintf(lg, "Details: row %d duration %ld s (NASA metadata)\n", gMeRow, d); LogOnly(lg); }
     if (gMeRow < ui->nrows) { mc_dur_fmt(d, ui->rows[gMeRow].size); mc_ui_dirty(ui, W_LIST); }
     if (gMeRow == gPosterSel) { mc_meta_line1(0, d, 0, 0, ui->det_meta1, sizeof ui->det_meta1); mc_ui_dirty(ui, W_DETAILS); }
 }
@@ -2667,13 +2711,13 @@ static void DetailsSync(void)
             const McFile *f = &gMeta.files[row];
             mc_meta_line1(0, f->dur_s, f->width, f->height, ui->det_meta1, sizeof ui->det_meta1);
             mc_meta_line2(f->format, 0, f->size, ui->det_meta2, sizeof ui->det_meta2);
-            mc_ui_wrap2(gMeta.title, 38, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+            mc_ui_wrap2(gMeta.title, MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         }
         else if (row < gSearch.count)
         {
             mc_meta_line1(0, gSearch.hits[row].dur_s, 0, 0, ui->det_meta1, sizeof ui->det_meta1);
             if (ui->det_meta1[0] == 0 && gSearch.prov == MCP_ID_NASA) mc_dur_or_dash(0L, ui->det_meta1);   /* (F10 R10#16) "-" until known */
-            mc_ui_wrap2(gSearch.hits[row].author, 38, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+            mc_ui_wrap2(gSearch.hits[row].author, MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         }
         dot = mc_ui_row_dot(&ui->rows[row]);
         if (dot)
@@ -2684,7 +2728,23 @@ static void DetailsSync(void)
         }
     }
     PosterUrlOf(row, u);
-    mpo_select(&gPoster, row >= 0 ? u : "", TickCount());
+    {   /* (F11 F3) duration source + value of the row, cache hit / evict, fallback reason */
+        long h0 = gPoster.hits, e0 = gPoster.evictions;
+        char lg[120];
+        if (row >= 0 && row < ui->nrows)
+        {
+            long ds = (gListMode == 1 && row < gMeta.nfiles) ? gMeta.files[row].dur_s
+                    : (row < gSearch.count ? gSearch.hits[row].dur_s : 0L);
+            if (ds > 0) sprintf(lg, "Details: row %d duration %ld s (%s)\n", row, ds, gListMode == 1 ? "file list" : mcp_current()->key);
+            else sprintf(lg, "Details: row %d duration unknown (%s)\n", row, gListMode == 1 ? "file list" : mcp_current()->key);
+            LogOnly(lg);
+        }
+        mpo_select(&gPoster, row >= 0 ? u : "", TickCount());
+        if (gPoster.hits > h0) LogOnly("Poster: cache hit\n");
+        if (gPoster.evictions > e0) LogOnly("Poster: cache evict (oldest)\n");
+        if (row >= 0 && u[0] == 0) LogOnly("Poster: no poster URL for this row (fallback art)\n");
+        else if (row >= 0 && !gOpts.posters) LogOnly("Poster: off in Preferences (fallback art)\n");
+    }
     u[0] = 0; gMeRow = -1;                     /* (F10 R10#16) NASA: the duration beside the poster */
     if (gListMode == 0 && gSearch.prov == MCP_ID_NASA && row >= 0 && row < gSearch.count
         && gSearch.hits[row].dur_s <= 0)
@@ -2882,14 +2942,61 @@ static short DlgLoop(DialogPtr d, short cancelItem)
     return cancelItem;
 }
 
+/* (F11) Appearance controls draw in the system font; SetControlFontStyle (looked up by name like
+   IsAntiAliasedTextEnabled, so no library is added) gives them MC Garamond Text 12. 1 = done. */
+typedef pascal OSErr (*McCtlFontProc)(ControlHandle c, const ControlFontStyleRec *s);
+static McCtlFontProc gCtlFontProc = NULL;
+static int           gCtlFontTried = 0;
+static int CtlFontText(ControlHandle c)
+{
+    ControlFontStyleRec fs;
+    if (!gTextFound || c == NULL) return 0;
+    if (!gCtlFontTried)
+    {
+        static const char *const libs[3] = { "InterfaceLib", "AppearanceLib", "ControlsLib" };
+        CFragConnectionID conn; Ptr ma, sym = NULL; Str255 lib, nm, en; CFragSymbolClass cls; int i;
+        gCtlFontTried = 1;
+        CToPStr("SetControlFontStyle", nm);
+        for (i = 0; i < 3 && sym == NULL; i++)
+        {
+            CToPStr(libs[i], lib);
+            if (GetSharedLibrary(lib, kPowerPCCFragArch, kReferenceCFrag, &conn, &ma, en) == noErr
+                && FindSymbol(conn, nm, &sym, &cls) != noErr) sym = NULL;
+        }
+        gCtlFontProc = (McCtlFontProc)sym;
+        LogOnly(sym != NULL ? "Dialogs: controls in MC Garamond Text 12.\n"
+                            : "Dialogs: SetControlFontStyle not found; controls keep the system font.\n");
+    }
+    if (gCtlFontProc == NULL) return 0;
+    memset(&fs, 0, sizeof fs);
+    fs.flags = (short)(kControlUseFontMask | kControlUseSizeMask);
+    fs.font = gFontText; fs.size = 12;
+    return (*gCtlFontProc)(c, &fs) == noErr;
+}
+
 static DialogPtr DlgNew(Handle ditl, const char *t, short w, short h)
 {
     Rect   b, scr = qd.screenBits.bounds;
     Str255 title;
     short  l = (short)((scr.right - scr.left - w) / 2), tp = (short)((scr.bottom - scr.top - h) / 3 + 20);
+    DialogPtr d;
     SetRect(&b, l, tp, l + w, tp + h);
     CToPStr(t, title);
-    return NewDialog(NULL, &b, title, true, movableDBoxProc, (WindowPtr)-1L, false, 0, ditl);
+    d = NewDialog(NULL, &b, title, false, movableDBoxProc, (WindowPtr)-1L, false, 0, ditl);   /* (F11) hidden: fonts first */
+    if (d != NULL)
+    {
+        short n, i, ty; Handle ih; Rect ir;
+        SetPort(d);
+        TextFont(gFontText); TextSize(12); TextFace(0);   /* static text draws in the port's font */
+        n = (short)(**(short **)ditl + 1);
+        for (i = 1; i <= n; i++)
+        {
+            GetDialogItem(d, i, &ty, &ih, &ir);
+            if ((ty & 0x7C) == ctrlItem) (void)CtlFontText((ControlHandle)ih);
+        }
+        ShowWindow(d);
+    }
+    return d;
 }
 
 static void DlgCheck(DialogPtr d, short item, int on)
@@ -2999,7 +3106,7 @@ static void TextWindow(const char *title, const char *text, Handle res, short w,
     win = NewCWindow(NULL, &b, t, true, movableDBoxProc, (WindowPtr)-1L, false, 0);
     if (win == NULL) return;
     SetPort(win);
-    TextFont(1); TextSize(10);                 /* Geneva 10 */
+    TextFont(gFontText); TextSize(12);          /* (F11) MC Garamond Text 12 */
     SetRect(&vr, 20, 16, (short)(w - 36), (short)(h - 52));
     te = TENew(&vr, &vr);
     if (te == NULL) { DisposeWindow(win); PortWin(); return; }
@@ -3010,6 +3117,7 @@ static void TextWindow(const char *title, const char *text, Handle res, short w,
     sb = NewControl(win, &sr, "\p", true, 0, 0, (short)(lines > vis ? lines - vis : 0), scrollBarProc, 0);
     SetRect(&okr, (short)(w - 96), (short)(h - 36), (short)(w - 20), (short)(h - 16));
     ok = NewControl(win, &okr, "\pOK", true, 0, 0, 1, pushButProc, 0);
+    (void)CtlFontText(ok);
     while (!done && !gQuit)
     {
         if (!WaitNextEvent(everyEvent, &ev, mcs_sleep(moved, 15), NULL)) { moved = StreamPass(); continue; }
@@ -3129,8 +3237,8 @@ static void DoAbout10(void)
             mc_canvas_init(&cv, (unsigned char *)GetPixBaseAddr(pm), (long)((**pm).rowBytes & 0x3FFF), 400, 270);
             mc_rect_set(&m, 0, 0, 400, 270);
             mc_skin_metal(&cv, &m);
-            mc_skin_frame(&cv, MC_TITLE_H);
-            mc_rect_set(&m, 9, 6, 21, 18); mc_skin_round_button(&cv, &m, 0, MC_ST_NORMAL);
+            mc_skin_frame(&cv, MC_TITLE10_H);
+            mc_rect_set(&m, 9, 7, 21, 19); mc_skin_round_button(&cv, &m, 0, MC_ST_NORMAL);
             pic = GetPicture(kPictAbout);
             if (pic == NULL)
             {
@@ -3146,19 +3254,19 @@ static void DoAbout10(void)
             TextFont(4); TextSize(12);                         /* Monaco */
             MoveTo(150, 86);
             CToPStr(MC_VARIANT_G3 ? "version 1.0 \341 G3 build" : "version 1.0 \341 G4 build", t); DrawString(t);
-            TextFont(1); TextSize(10); RGBForeColor(&ink);
+            TextFont(gFontText); TextSize(12); RGBForeColor(&ink);   /* (F11) >= 12 pt, Garamond */
             CToPStr("by smithwicks-red", t); MoveTo((short)(200 - StringWidth(t) / 2), 152); DrawString(t);
             RGBForeColor(&link); TextFace(underline);
             CToPStr("github.com/smithwicks-red", t); MoveTo((short)(200 - StringWidth(t) / 2), 170); DrawString(t);
             CToPStr("smithwicks.freeshell.net", t); MoveTo((short)(200 - StringWidth(t) / 2), 186); DrawString(t);
-            TextFace(0); RGBForeColor(&ink); TextSize(9);
+            TextFace(0); RGBForeColor(&ink); TextSize(12);
             CToPStr("macTLS \341 BearSSL \341 EB Garamond \341 H264 Classic \341 h264bsd", t);
-            MoveTo((short)(200 - StringWidth(t) / 2), 206); DrawString(t);
+            MoveTo((short)(200 - StringWidth(t) / 2), 207); DrawString(t);
             CToPStr("Built with AI assistance (Claude)", t);
-            MoveTo((short)(200 - StringWidth(t) / 2), 219); DrawString(t);
-            TextSize(12); TextFont(0);
-            MoveTo(228, 249); DrawString("\pCredits");
-            MoveTo(332, 249); DrawString("\pOK");
+            MoveTo((short)(200 - StringWidth(t) / 2), 222); DrawString(t);
+            TextSize(12); TextFont(gFontText);
+            MoveTo((short)(248 - StringWidth("\pCredits") / 2), 249); DrawString("\pCredits");
+            MoveTo((short)(340 - StringWidth("\pOK") / 2), 249); DrawString("\pOK");
             SetPort(win);
             CopyBits((BitMap *)*pm, &win->portBits, &all, &all, srcCopy, NULL);
             UnlockPixels(pm);
@@ -3175,8 +3283,8 @@ static void DoAbout10(void)
             if (ev.what != mouseDown) continue;
             if (FindWindow(ev.where, &ww) == inDrag || ww != win) { if (ww == win) DragWindow(win, ev.where, &qd.screenBits.bounds); continue; }
             SetPort(win); pt = ev.where; GlobalToLocal(&pt);
-            if (pt.v < MC_TITLE_H && pt.h < 24) { done = 1; break; }
-            if (pt.v < MC_TITLE_H) { DragWindow(win, ev.where, &qd.screenBits.bounds); continue; }
+            if (pt.v < MC_TITLE10_H && pt.h < 24) { done = 1; break; }
+            if (pt.v < MC_TITLE10_H) { DragWindow(win, ev.where, &qd.screenBits.bounds); continue; }
             if (PtInRect(pt, &okr)) { done = 1; break; }
             if (PtInRect(pt, &cr)) { credits = 1; done = 1; break; }
             if (PtInRect(pt, &l1)) OpenURL("https://github.com/smithwicks-red");
@@ -3228,14 +3336,18 @@ static void SkinMenus(void)
     CToPStr("Undo/Z;(-;Cut/X;Copy/C;Paste/V;Clear;Select All/A;(-;Copy Link/L;(-;Preferences\311", p);
     AppendMenu(gMenuEdit, p);
     SetItemCmd(gMenuEdit, 11, ';');
-    CToPStr("Help", p);
-    gMenuHelp = NewMenu(kMenuHelp, p);
-    CToPStr("Classic Media Center Help/?", p);
-    AppendMenu(gMenuHelp, p);
     InsertMenu(gMenuApple, 0);
     InsertMenu(gMenuFile, 0);
     InsertMenu(gMenuEdit, 0);
-    InsertMenu(gMenuHelp, 0);
+    /* (F11) no application Help menu: our item goes at the end of the system Help menu (Mac OS 8.5+), so
+       there is one Help menu. gHelpItem = its index there (the system items come first). */
+    gMenuHelp = NULL; gHelpItem = 0;
+    if (HMGetHelpMenuHandle(&gMenuHelp) == noErr && gMenuHelp != NULL)
+    {
+        CToPStr("Classic Media Center Help\311/?", p);
+        AppendMenu(gMenuHelp, p);
+        gHelpItem = (short)CountMenuItems(gMenuHelp);
+    }
     DrawMenuBar();
 }
 
@@ -3278,8 +3390,8 @@ static void SkinMenu(long mr)
         }
         if (item == 6 || item == 8) (void)mcu_quit(&gCtl);   /* CbQuit -> DoQuit */
         break;
-    case kMenuHelp:
-        DoHelp();
+    case kHMHelpMenuID:                         /* (F11) the system Help menu */
+        if (mo_help_item_hit(menu, item, gHelpItem)) DoHelp();
         break;
     case kMenuSource:                           /* (0.7) */
         SrcMenuPick(item);
@@ -3708,7 +3820,7 @@ static int SkinOpen(void)
 
     /* the search field: one TextEdit record whose port is the GWorld */
     PortGW();
-    TextFont(gFontSmall);
+    TextFont(gFontText);             /* (F11) the search field: MC Garamond Text 12 */
     TextSize(12);
     TextFace(0);
     FieldRect(&view);
@@ -3743,11 +3855,14 @@ static int SkinOpen(void)
     SkinFlush();                     /* paint the GWorld before showing */
     ShowWindow(gWin);
     SelectWindow(gWin);
-    Say("Window: skin 480x360 (%d-bit screen, WDEF %d, GWorld rowBytes %d); "
-        "headings \"%s\" (id %d; MC Garamond id %d%s); %s.\n", depth,
+    Say("Window: skin %dx%d (%d-bit screen, WDEF %d, GWorld rowBytes %d); "
+        "headings \"%s\" (id %d; MC Garamond id %d%s); text font %s (id %d%s); %s.\n",
+        (int)mc_ui_win_w(), (int)mc_ui_win_h(), depth,
         (int)proc, (int)((**GetGWorldPixMap(gGW)).rowBytes & 0x3FFF),
         gFontHeadName, (int)gFontHead, (int)gChainId[1],
         gChainId[1] ? (gMcgFromApp ? " from the app" : " NOT from the app") : "",
+        gTextFound ? "MC Garamond Text" : "Geneva (fallback: MC Garamond Text 280 missing)", (int)gFontText,
+        gTextFound ? (gTextFromApp ? ", from the app" : ", NOT from the app") : "",
         gSmooth);
     return 1;
 }
@@ -4040,6 +4155,14 @@ static void HookRun(void)
             if (gSkin)
             {
                 mcu_detail(&gCtl, "Pick one and click Play (or press Enter) to see its videos.");
+                if (gHookSpec.select > 0 && gHookSpec.select <= gSearch.count)
+                {   /* (F11 F4) "select N": the row selected as by a click: details + poster */
+                    char lg[60];
+                    SelectRow(gHookSpec.select - 1);
+                    DetailsSync();
+                    sprintf(lg, "Hook: select %d\n", gHookSpec.select);
+                    LogOnly(lg);
+                }
                 SkinFlush();
             }
         }

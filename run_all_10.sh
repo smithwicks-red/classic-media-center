@@ -14,6 +14,8 @@ T=$(cd "$(dirname "$0")" && pwd)
 CLIPS=${1:?CLIPDIR}
 BASE=${2:-$T/../../base/b24-mediacenter-0.5u/mediacenter/MediaCenter.c}
 NFAIL=0
+# (F11 F6) per-variant default ports: back-to-back G3=0 / G3=1 runs must not meet sockets of the previous run
+if [ "${MC_VARIANT_G3:-0}" = 1 ]; then DEF_BASE=23643; DEF_PROXY=23080; else DEF_BASE=22643; DEF_PROXY=22080; fi
 TMPO=$(mktemp /tmp/run_all_06.XXXXXX)
 trap 'rm -f "$TMPO"' EXIT
 # step NAME FILTER NEED cmd...   FILTER: egrep of the lines to show ("" = all,
@@ -52,19 +54,19 @@ echo "### 5. whole-app streaming e2e (mc05_host, the app's fetch/stream/proxy co
 rm -rf $T/tls18/host/build-asan
 # fresh ports: back-to-back runs on 19643/18080 flaked here (sockets of the
 # previous run still bound); 0.5u and 0.6 both give 59/0 on unused ports
-step "5 mc05 e2e" "tail1" "passed" env BASE_PORT=${BASE_PORT:-22643} PROXY_PORT=${PROXY_PORT:-22080} \
+step "5 mc05 e2e" "tail1" "passed" env BASE_PORT=${BASE_PORT:-$DEF_BASE} PROXY_PORT=${PROXY_PORT:-$DEF_PROXY} \
   sh $T/tls18/host/run_mc05_tests.sh "$CLIPS"
 echo "### 6. (0.7a) source providers: registry, archive.org == 0.6.1 through the vtable, fixture provider (x86-64 + qemu-ppc) and its e2e"
-step "6 test07a" "passed|FAIL" "passed" env BASE_PORT=$(( ${BASE_PORT:-22643} + 10 )) PROXY_PORT=$(( ${PROXY_PORT:-22080} + 10 )) \
+step "6 test07a" "passed|FAIL" "passed" env BASE_PORT=$(( ${BASE_PORT:-$DEF_BASE} + 10 )) PROXY_PORT=$(( ${PROXY_PORT:-$DEF_PROXY} + 10 )) \
   sh $T/mediacenter/test07a/run_test07a.sh "$CLIPS"
 echo "### 7. (0.7b) PeerTube provider: SepiaSearch + instance fixtures (x86-64 + qemu-ppc), moov verdicts of the recorded heads, e2e through mc05_host"
-step "7 test07b" "passed|FAIL" "passed" env BASE_PORT=$(( ${BASE_PORT:-22643} + 20 )) PROXY_PORT=$(( ${PROXY_PORT:-22080} + 20 )) \
+step "7 test07b" "passed|FAIL" "passed" env BASE_PORT=$(( ${BASE_PORT:-$DEF_BASE} + 20 )) PROXY_PORT=$(( ${PROXY_PORT:-$DEF_PROXY} + 20 )) \
   sh $T/mediacenter/test07b/run_test07b.sh "$CLIPS"
 echo "### 8. (0.7c/0.7b-F4) YouTube provider: innertube WEB search + ANDROID player fixtures, long-URL sink, deepSkip, config file (x86-64 + qemu-ppc), e2e through mc05_host (POST endpoints, googlevideo, 403 renewal, 302 node redirect, refusal retry)"
-step "8 test07c" "passed|FAIL" "passed" env BASE_PORT=$(( ${BASE_PORT:-22643} + 30 )) PROXY_PORT=$(( ${PROXY_PORT:-22080} + 30 )) \
+step "8 test07c" "passed|FAIL" "passed" env BASE_PORT=$(( ${BASE_PORT:-$DEF_BASE} + 30 )) PROXY_PORT=$(( ${PROXY_PORT:-$DEF_PROXY} + 30 )) \
   sh $T/mediacenter/test07c/run_test07c.sh "$CLIPS"
 echo "### 9. (0.7d) Archive Collections (sub-source API, collection:<id> search, override file, hook words) + NASA Image and Video Library (SYNTHETIC fixtures, NEEDS-GUEST): unit x86-64 + qemu-ppc, e2e through mc05_host"
-step "9 test07d" "passed|FAIL" "passed" env BASE_PORT=$(( ${BASE_PORT:-22643} + 40 )) PROXY_PORT=$(( ${PROXY_PORT:-22080} + 40 )) \
+step "9 test07d" "passed|FAIL" "passed" env BASE_PORT=$(( ${BASE_PORT:-$DEF_BASE} + 40 )) PROXY_PORT=$(( ${PROXY_PORT:-$DEF_PROXY} + 40 )) \
   sh $T/mediacenter/test07d/run_test07d.sh "$CLIPS"
 echo "### 10. (0.8) variant + CPU notes, options/prefs lines, depth state machine, Depth Switch helpers, smooth-first order (IA, NASA, PeerTube, YouTube), YouTube mark, LCD hint (x86-64 + qemu-ppc)"
 step "10 test08" "passed|FAIL" "passed" sh $T/mediacenter/test08/run_test08.sh ${MC_VARIANT_G3:-0}
