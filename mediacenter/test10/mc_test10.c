@@ -14,6 +14,7 @@
 #include "mc_poster.h"
 #include "mc_layout.h"
 #include "mc_demo.h"
+#include "mc_dlg.h"
 #include "mc_depth.h"
 
 static int gPass, gFail;
@@ -561,6 +562,109 @@ static void t_f11(void)
     CHECK(mc_hook_parse("apollo", &h) == 1 && h.select == 0, "f11 F4: default no selection");
 }
 
+
+/* ---------------- (F12) Large layout, layout choice, prefs key, dialogs ---------------- */
+static void t_f12(void)
+{
+    static McUi ui;
+    static McRun runs[200];
+    McRect all;
+    McOpts o;
+    char why[200], pf[600];
+    int  k, i, n, w, small = 0, nrun = 0, t20 = 0, mode;
+    McDlgGeom g;
+    /* layout choice by screen size, preference override, old prefs files */
+    CHECK(mo_layout_pick(MO_WIN_AUTO, 1920, 1080, why, sizeof why) == 2 && strstr(why, "automatic") != NULL, "f12 D2: automatic, 1920x1080 -> Large (logged why)");
+    CHECK(mo_layout_pick(MO_WIN_AUTO, 1024, 768, why, sizeof why) == 2, "f12 D2: automatic, 1024x768 -> Large");
+    CHECK(mo_layout_pick(MO_WIN_AUTO, 1280, 720, why, sizeof why) == 1, "f12 D2: automatic, 1280x720 (short) -> Compact");
+    CHECK(mo_layout_pick(MO_WIN_AUTO, 800, 600, why, sizeof why) == 1 && strstr(why, "smaller than 1024x768") != NULL, "f12 D2: automatic, 800x600 -> Compact, reason logged");
+    CHECK(mo_layout_pick(MO_WIN_AUTO, 640, 480, why, sizeof why) == 1, "f12 D2: automatic, 640x480 -> Compact");
+    CHECK(mo_layout_pick(MO_WIN_LARGE, 800, 600, why, sizeof why) == 2 && strstr(why, "Preferences") != NULL, "f12 D2: forced Large fits an 800x600 screen");
+    CHECK(mo_layout_pick(MO_WIN_LARGE, 640, 480, why, sizeof why) == 1 && strstr(why, "does not fit") != NULL, "f12 D2: forced Large on 640x480 falls back to Compact (logged)");
+    CHECK(mo_layout_pick(MO_WIN_COMPACT, 1920, 1080, why, sizeof why) == 1, "f12 D2: forced Compact on a big screen");
+    CHECK(MO_LARGE_MIN_W == MC_WIN_L_W && MO_LARGE_MIN_H == MC_WIN_L_H + 20, "f12 D2: Large needs its window + the 20-px menu bar");
+    mo_defaults(&o, MC_VARIANT_G3);
+    CHECK(o.winsize == MO_WIN_AUTO, "f12 D2: default is Automatic");
+    mo_prefs_apply(&o, "depth16=on\015order=smooth\015download_first=on\015posters=on\015");
+    CHECK(o.winsize == MO_WIN_AUTO, "f12 D2: an old prefs file (no window_size) stays Automatic");
+    mo_prefs_apply(&o, "window_size=large\015");   CHECK(o.winsize == MO_WIN_LARGE, "f12 D2: window_size=large");
+    mo_prefs_apply(&o, "window_size=compact\015"); CHECK(o.winsize == MO_WIN_COMPACT, "f12 D2: window_size=compact");
+    mo_prefs_apply(&o, "window_size=huge\015");    CHECK(o.winsize == MO_WIN_COMPACT, "f12 D2: an unknown value is ignored");
+    mo_prefs_apply(&o, "window_size=auto\015");    CHECK(o.winsize == MO_WIN_AUTO, "f12 D2: window_size=auto");
+    mo_prefs10_text(&o, pf, sizeof pf);
+    CHECK(strstr(pf, "window_size") == NULL, "f12 D2: Automatic writes no line (the file stays what 1.0 F11 wrote)");
+    o.winsize = MO_WIN_LARGE; mo_prefs10_text(&o, pf, sizeof pf);
+    CHECK(strstr(pf, "window_size=large\015") != NULL, "f12 D2: Large is written");
+    o.winsize = MO_WIN_AUTO; mo_prefs_apply(&o, pf);
+    CHECK(o.winsize == MO_WIN_LARGE, "f12 D2: and read back");
+    /* the Large layout: 760x540 fits 800x600 under the menu bar; type scale 14/18/20 */
+    mc_ui_layout(MC_LAYOUT_LARGE);
+    CHECK(mc_ui_win_w() == 760 && mc_ui_win_h() == 540 && mc_ui_layout_mode() == 2, "f12: Large is 760x540");
+    CHECK(mc_ui_win_w() <= 800 && mc_ui_win_h() + 20 <= 600, "f12: Large fits an 800x600 screen under the menu bar");
+    CHECK(mc_ui_body_pt() == 14 && mc_ui_head_pt() == 18 && mc_ui_title_pt() == 20 && mc_ui_mono_pt() == 14 && mc_ui_mono_w() == 8, "f12 D1: 14 / 18 / 20, LCD Monaco 14");
+    for (w = W_TITLE; w < W_COUNT; w++)
+    {
+        const McRect *r = mc_ui_rect(w);
+        if (r->r == 0) continue;
+        CHECK(r->l >= 0 && r->r <= 760 && r->t >= 0 && r->b <= 540, "f12: widget inside the window");
+        if (w >= W_FIELD) CHECK(r->t >= mc_ui_title_h() && r->b <= 540 - 16, "f12: widget clears the title, 16-px bottom margin");
+    }
+    {   /* rows: 10 x 26, hit test */
+        int part, row;
+        McRect rr;
+        mc_ui_init(&ui);
+        ui.screen = MC_SCR_FILES; ui.nrows = 20;
+        mc_ui_row_rect(&ui, 0, &rr);
+        CHECK(rr.b - rr.t == 26 && rr.t == 133, "f12: 26-px rows under a 24-px header");
+        mc_ui_row_rect(&ui, 9, &rr);
+        CHECK(rr.b == 393 && rr.b <= mc_ui_rect(W_LIST)->b, "f12: ten rows fit the well");
+        CHECK(mc_ui_hit(&ui, 100, 133 + 3 * 26 + 5, &part, &row) == W_LIST && row == 3, "f12: Large rows hit-test");
+    }
+    for (mode = 1; mode <= 2; mode++)
+        for (k = MC_DEMO_V10_FIRST; k < MC_DEMO_SCENES; k++)
+        {
+            int kk = mode == 1 ? k : k + MC_DEMO_L_FIRST - MC_DEMO_V10_FIRST;
+            CHECK(mc_demo_scene(kk, &ui) == 0 && mc_ui_layout_mode() == mode, "f12: scene builds in its layout");
+            mc_rect_set(&all, 0, 0, mc_ui_win_w(), mc_ui_win_h());
+            n = mc_ui_runs(&ui, &all, runs, 200);
+            for (i = 0; i < n; i++)
+            {
+                if (!runs[i].text[0]) continue;
+                nrun++;
+                if (runs[i].size < mc_ui_body_pt()) small++;
+                if (runs[i].role == MC_F_TITLE && runs[i].size == (mode == 2 ? 20 : 16)) t20++;
+            }
+        }
+    CHECK(nrun > 200 && small == 0, "f12 D1: every run is >= 12 pt Compact / >= 14 pt Large");
+    CHECK(t20 == 10, "f12 D1: titles are 16 pt (Compact) / 20 pt (Large)");
+    /* the dialogs */
+    for (mode = 1; mode <= 2; mode++)
+    {
+        int bp = mode == 2 ? 14 : 12;
+        mc_dlg_geom(MC_DLG_PREFS, mode, 1, &g);
+        CHECK(g.body_pt == bp && g.w == (mode == 2 ? 500 : 420), "f12: Preferences geometry follows the layout");
+        CHECK(g.it[PI_WBTN].t > g.it[PI_C4].b && g.it[PI_FLABEL].t > g.it[PI_WBTN].b && g.it[PI_OK].t > g.it[PI_CHOOSE].b && g.it[PI_OK].b < g.h, "f12: Preferences rows stack without overlap");
+        CHECK(g.it[PI_OK].r <= g.w && g.it[PI_CANCEL].r < g.it[PI_OK].l, "f12: Preferences buttons inside");
+        mc_dlg_geom(MC_DLG_HELP, mode, 0, &g);
+        CHECK(g.body_pt == bp && g.it[TW_OK].b <= g.h && g.it[TW_VIEW].b < g.it[TW_OK].t, "f12: Help geometry");
+        mc_dlg_geom(MC_DLG_ABOUT, mode, 0, &g);
+        CHECK(g.w == (mode == 2 ? 480 : 400) && g.it[AB_OK].b <= g.h && g.it[AB_OK].r <= g.w, "f12: About geometry");
+        n = mc_dlg_runs(MC_DLG_ABOUT, mode, 0, "Automatic", runs, 200);
+        for (i = 0; i < n; i++) if (runs[i].size < bp) small++;
+        n = mc_dlg_runs(MC_DLG_PREFS, mode, 1, "Automatic", runs, 200);
+        for (i = 0; i < n; i++) if (runs[i].size < bp) small++;
+        n = mc_dlg_runs(MC_DLG_HELP, mode, 0, "Automatic", runs, 200);
+        for (i = 0; i < n; i++) if (runs[i].size < bp) small++;
+    }
+    CHECK(small == 0, "f12 D1: every dialog run is at the layout's body size or larger");
+    {
+        char buf[1200];
+        CHECK(mc_dlg_text(MC_DLG_HELP, buf, sizeof buf) > 700 && strstr(buf, "Keys.") != NULL, "f12: Help text assembled");
+        CHECK(mc_dlg_text(MC_DLG_CREDITS, buf, sizeof buf) > 250 && strstr(buf, "h264bsd") != NULL, "f12: Credits text assembled");
+    }
+    mc_ui_layout(1);
+}
+
 int main(void)
 {
     t_poster();
@@ -572,6 +676,7 @@ int main(void)
     t_layout();
     t_f10();
     t_f11();
+    t_f12();
     printf("mc_test10 (MC_VARIANT_G3=%d): %d passed, %d failed\n", MC_VARIANT_G3, gPass, gFail);
     return gFail != 0;
 }

@@ -15,6 +15,7 @@ void mo_defaults(McOpts *o, int variant_g3)
     o->dl_first = 0;            /* (1.0) */
     o->insecure = 0;
     o->posters = 1;
+    o->winsize = MO_WIN_AUTO;   /* (F12) */
     o->dlfolder[0] = 0;
     o->dlref = 0; o->dlvref = 0; o->dldir = 0L;
 }
@@ -52,6 +53,8 @@ long mo_prefs10_text(const McOpts *o, char *out, long outMax)
     strcat(t, o->dl_first ? "download_first=on\015" : "download_first=off\015");
     strcat(t, o->insecure ? "skip_cert_checks=on\015" : "skip_cert_checks=off\015");
     strcat(t, o->posters ? "posters=on\015" : "posters=off\015");
+    if (o->winsize == MO_WIN_LARGE) strcat(t, "window_size=large\015");        /* (F12) only when not Automatic */
+    else if (o->winsize == MO_WIN_COMPACT) strcat(t, "window_size=compact\015");
     if (o->dlfolder[0] && mo_dlfolder_valid(o->dlfolder))
     {
         strcat(t, "downloads_folder=");
@@ -126,6 +129,12 @@ static int OneLine(McOpts *o, const char *l, long n)
     else if (Eq(l, k, "download_first")) return OnOff(v, vn, &o->dl_first);   /* (1.0) */
     else if (Eq(l, k, "skip_cert_checks")) return OnOff(v, vn, &o->insecure);
     else if (Eq(l, k, "posters")) return OnOff(v, vn, &o->posters);
+    else if (Eq(l, k, "window_size"))                                   /* (F12) */
+    {
+        if (Eq(v, vn, "auto")) { o->winsize = MO_WIN_AUTO; return 1; }
+        if (Eq(v, vn, "large")) { o->winsize = MO_WIN_LARGE; return 1; }
+        if (Eq(v, vn, "compact")) { o->winsize = MO_WIN_COMPACT; return 1; }
+    }
     else if (Eq(l, k, "downloads_folder"))
     {
         char tmp[256];
@@ -186,4 +195,34 @@ short mo_text_font(short id280, short fallback) { return id280 != 0 ? id280 : fa
 int   mo_help_item_hit(int menu, int item, int helpItem)
 {
     return menu == MO_HELP_MENU_ID && helpItem > 0 && item == helpItem;
+}
+
+const char *mo_winsize_name(int pref)
+{
+    return pref == MO_WIN_LARGE ? "Large" : pref == MO_WIN_COMPACT ? "Compact" : "Automatic";
+}
+
+int mo_layout_pick(int pref, int scr_w, int scr_h, char *why, long whyMax)
+{
+    char t[200];
+    int  mode, fits = scr_w >= MO_LARGE_MIN_W && scr_h >= MO_LARGE_MIN_H;
+    if (pref == MO_WIN_LARGE)
+    {
+        mode = fits ? 2 : 1;
+        sprintf(t, fits ? "Window: Large (760x540), chosen in Preferences; screen %dx%d."
+                        : "Window: Compact (640x460): Large was chosen in Preferences but does not fit a %dx%d screen.", scr_w, scr_h);
+    }
+    else if (pref == MO_WIN_COMPACT)
+    {
+        mode = 1;
+        sprintf(t, "Window: Compact (640x460), chosen in Preferences; screen %dx%d.", scr_w, scr_h);
+    }
+    else
+    {
+        mode = (scr_w >= MO_AUTO_MIN_W && scr_h >= MO_AUTO_MIN_H) ? 2 : 1;
+        sprintf(t, mode == 2 ? "Window: Large (760x540), automatic: screen %dx%d is at least 1024x768."
+                             : "Window: Compact (640x460), automatic: screen %dx%d is smaller than 1024x768.", scr_w, scr_h);
+    }
+    if (why != NULL && whyMax > 0) { if ((long)strlen(t) >= whyMax) t[whyMax - 1] = 0; strcpy(why, t); }
+    return mode;
 }

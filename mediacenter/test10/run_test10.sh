@@ -13,8 +13,13 @@ fi
 # (F11) type size + layout fit of the 1.0 scenes (the .runs the skin renderer writes), and the dialog text sizes in the source
 T06=../test06
 gcc -std=c89 -pedantic -Wall -Wextra -Werror -O2 -I.. -o /tmp/mc_skin_render_f11 $T06/mc_skin_render.c ../mc_demo.c ../mc_layout.c ../mc_skin.c || { echo "FAIL build skin renderer"; exit 1; }
+gcc -std=c89 -pedantic -Wall -Wextra -Werror -O2 -I.. -DMC_VARIANT_G3=$V -o /tmp/mc_dlg_render mc_dlg_render.c ../mc_layout.c ../mc_skin.c ../mc_opts.c || { echo "FAIL build dialog renderer"; exit 1; }
 rm -rf /tmp/mc_f11_raw; mkdir -p /tmp/mc_f11_raw
 /tmp/mc_skin_render_f11 /tmp/mc_f11_raw > /dev/null || { echo "FAIL skin render"; exit 1; }
+/tmp/mc_dlg_render /tmp/mc_f11_raw || { echo "FAIL dialog render"; exit 1; }
+python3 -I ../../font/test_fonts.py || { echo "FAIL font tests"; exit 1; }
 python3 -I fit_test.py /tmp/mc_f11_raw > /tmp/mc_f11_fit.txt || { cat /tmp/mc_f11_fit.txt; exit 1; }; echo "fit: $(cat /tmp/mc_f11_fit.txt | tail -1)"
 if grep -nE 'TextSize\(([0-9]|1[01])\)' ../MediaCenter.c; then echo "FAIL: a TextSize below 12 in MediaCenter.c"; exit 1; fi
 echo "f11 dialogs: every TextSize literal in MediaCenter.c is >= 12"
+if grep -nE "TextSize\(12\)" ../MediaCenter.c; then echo "FAIL: a hard-coded TextSize(12) in MediaCenter.c (use the layout body size)"; exit 1; fi
+echo "f12: no hard-coded TextSize(12) left in MediaCenter.c"

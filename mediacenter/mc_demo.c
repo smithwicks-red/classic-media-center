@@ -288,7 +288,7 @@ static void v10_scene(int k, McUi *ui)
         cpy(ui->det_meta1, "1965 \341 63:40 \341 640x480", sizeof ui->det_meta1);
         cpy(ui->det_meta2, "H.264 High \341 376 MB", sizeof ui->det_meta2);
         mc_ui_wrap2("The first pilot, with Jeffrey Hunter as Captain Pike; unaired until 1988. Colour print.",
-                    MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+                    mc_ui_desc_cols(), ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         cpy(ui->det_mark, "plays now on this G4", sizeof ui->det_mark);
         ui->det_dot = MC_DOT_OK;
         ui->poster = MC_PST_IMAGE;
@@ -309,7 +309,7 @@ static void v10_scene(int k, McUi *ui)
         cpy(ui->det_meta1, "2019 \341 4:55 \341 640x360", sizeof ui->det_meta1);
         cpy(ui->det_meta2, "H.264 Baseline \341 18 MB", sizeof ui->det_meta2);
         mc_ui_wrap2("Sixteen-millimetre footage from the descent camera, cleaned and re-timed.",
-                    MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+                    mc_ui_desc_cols(), ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         cpy(ui->det_mark, "plays now on this G4", sizeof ui->det_mark);
         ui->det_dot = MC_DOT_OK;
         ui->poster = MC_PST_LOADING;
@@ -337,7 +337,7 @@ static void v10_scene(int k, McUi *ui)
         cpy(ui->det_meta1, "1966 \341 1:02:03 \341 1920x1080", sizeof ui->det_meta1);
         cpy(ui->det_meta2, "H.264 Baseline \341 1.94 GB", sizeof ui->det_meta2);
         mc_ui_wrap2("A rather long description that keeps going well past two lines of the details panel, so the second line must end with an ellipsis.",
-                    MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+                    mc_ui_desc_cols(), ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         cpy(ui->det_mark, "may stutter on this G3", sizeof ui->det_mark);
         ui->det_dot = MC_DOT_WARN;
         ui->poster = MC_PST_LOADING; ui->poster_prog = 500;
@@ -363,8 +363,10 @@ static void v10_scene(int k, McUi *ui)
 
 int mc_demo_scene(int k, McUi *ui)
 {
-    if (k < 0 || k >= MC_DEMO_SCENES) return -1;
-    mc_ui_layout(k >= MC_DEMO_V10_FIRST);
+    int large = k >= MC_DEMO_L_FIRST && k <= MC_DEMO_L_LAST;
+    if (!large && (k < 0 || k >= MC_DEMO_SCENES)) return -1;
+    if (large) k -= MC_DEMO_L_FIRST - MC_DEMO_V10_FIRST;       /* (F12) the same five scenes in the Large layout */
+    mc_ui_layout(large ? MC_LAYOUT_LARGE : k >= MC_DEMO_V10_FIRST);
     mc_ui_init(ui);
     if (k >= MC_DEMO_V10_FIRST)
     {
@@ -471,6 +473,11 @@ int mc_demo_scene(int k, McUi *ui)
 const char *mc_demo_name(int n)
 {
     if (n >= 0 && n < MC_DEMO_SCENES) return kScene[n];
+    if (n >= MC_DEMO_L_FIRST && n <= MC_DEMO_L_LAST)
+    {   /* (F12) */
+        static const char *const kL[5] = { "60_L_ia_files", "61_L_youtube", "62_L_idle", "63_L_marks", "64_L_longest" };
+        return kL[n - MC_DEMO_L_FIRST];
+    }
     if (n == MC_DEMO_FONTTEST) return "50_font_test";
     if (n == MC_DEMO_LIVE) return "99_live";
     return NULL;

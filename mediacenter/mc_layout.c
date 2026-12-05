@@ -4,8 +4,11 @@
 */
 #include <string.h>
 #include "mc_layout.h"
+#include "mc_dlg.h"
+#include "mc_variant.h"
 
-/* ---------------- the widget table (l, t, r, b) at 480x360 ---------------- */
+/* ---------------- the widget tables (l, t, r, b) ---------------- */
+/* (0.6) 480x360 */
 static const McRect kRects06[W_COUNT] =
 {
     {   0,   0, 480,  24 },     /* W_TITLE    */
@@ -26,31 +29,90 @@ static const McRect kRects06[W_COUNT] =
     { 300,  57, 466,  75 },     /* W_SUB      (0.7) */
     {   0,   0,   0,   0 }      /* W_DETAILS  (1.0 only) */
 };
-/* (1.0) 640x460 (D1 MC10_DESIGN_SPEC.md section 4) */
-static const McRect kRects10[W_COUNT] =
-{   /* (F11) title strip 26 px; everything below moved down 4 px, the LCD 4 px taller, bottom margin 20 */
-    {   0,   0, 640,  26 },     /* W_TITLE    */
-    {   9,   7,  21,  19 },     /* W_CLOSE    */
-    {  25,   7,  37,  19 },     /* W_SHADE    */
-    { 174,  41, 514,  63 },     /* W_FIELD    */
-    { 524,  40, 624,  64 },     /* W_SEARCH   */
-    {  16,  68, 404,  90 },     /* W_HEADING  */
-    {  16,  92, 404, 334 },     /* W_LIST     */
-    {  16, 346, 624, 406 },     /* W_LCD      */
-    {   0,   0,   0,   0 },     /* W_DLFIRST  (1.0: Preferences) */
-    {   0,   0,   0,   0 },     /* W_INSECURE (1.0: Preferences) */
-    {  16, 416, 102, 440 },     /* W_BACK     */
-    { 112, 416, 224, 440 },     /* W_MORE     */
-    { 432, 416, 518, 440 },     /* W_STOP     */
-    { 528, 416, 624, 440 },     /* W_PLAY     */
-    {  16,  41, 164,  63 },     /* W_SOURCE   */
-    { 254,  69, 404,  89 },     /* W_SUB      */
-    { 416,  92, 624, 334 }      /* W_DETAILS  */
-};
-static const McRect *kRects = kRects06;
-static int gV10 = 0;
-/* (0.7) the field beside the source pop-up */
+/* (0.7) the field beside the source pop-up (0.6 layout only) */
 static const McRect kFieldSrc = { 146, 31, 382, 53 };
+
+/* (F12) the 1.0 layouts: ONE table per layout, every number the drawing code uses. Compact = the F11b 640x460 (12 pt
+   body); Large = 760x540 (14 pt body, 18 pt headings, 20 pt title), picked on screens >= 1024x768 (mc_opts: mo_layout_pick).
+   The 0.6 layout keeps its own constants (kRects06, LIST_IN macros below), so its goldens stay byte-identical. */
+typedef struct { short l, t, r, b, base; } McTb;      /* a text box and its baseline */
+enum { DT_TITLE, DT_M1, DT_M2, DT_D0, DT_D1, DT_MARK, DT_NO0, DT_NO1, DT_NO2, DT_COUNT };
+typedef struct
+{
+    short w, h, title_h, title_pt, title_base, head_pt, body_pt, dtitle_pt, mono_pt, mono_w, desc_cols;
+    McRect rect[W_COUNT];
+    McRect in;                       /* rows + scroller inside the list well */
+    short  scroll_w, row_h;
+    McRect hdr; short hdr_base;      /* column header fill (the rule is the row below hdr.b) */
+    short  c_title_l, c_title_r, c_len_l, c_len_r, c_dot, c_mark_l, c_mark_r;
+    short  row_base, dot_dy, hint_dy;
+    short  ctl_base, btn_base, sub_base, head_base, hr_dy, fld_dx, fld_dy, ph_dx, src_dx, src_rx, sub_dx, sub_rx, caret_in;
+    short  head_sub_r, hr_sub_l, hr_sub_r, head_r, hr_l, hr_r;     /* heading / count line, with and without the sub pop-up */
+    McRect poster;
+    McTb   d[DT_COUNT];
+    short  det_dot_x, det_dot_y;
+    McRect lcd_glyph, lcd_prog; short lcd_bang_base;
+    short  lcd_tl_g, lcd_tl, lcd_rl, lcd_r, lcd_rr;                /* text left (glyph / none), right box l, r edge, head r when no rate */
+    McTb   lcd_row1, lcd_hint_p, lcd_hint;                          /* status row; hint with / without the progress bar */
+    short  close_l, close_t;
+} McGeom;
+
+static const McGeom kGeom10[2] =
+{
+ {  /* Compact 640x460 (F11b, unchanged) */
+    640, 460, 26, 16, 19, 16, 12, 14, 12, 7, 32,
+    {
+        {   0,   0, 640,  26 }, {   9,   7,  21,  19 }, {  25,   7,  37,  19 }, { 174,  41, 514,  63 },
+        { 524,  40, 624,  64 }, {  16,  68, 404,  90 }, {  16,  92, 404, 334 }, {  16, 346, 624, 406 },
+        {   0,   0,   0,   0 }, {   0,   0,   0,   0 }, {  16, 416, 102, 440 }, { 112, 416, 224, 440 },
+        { 432, 416, 518, 440 }, { 528, 416, 624, 440 }, {  16,  41, 164,  63 }, { 254,  69, 404,  89 },
+        { 416,  92, 624, 334 }
+    },
+    {  17, 113, 403, 333 }, 15, 22,
+    {  17,  93, 402, 112 }, 107,
+    26, 236, 238, 296, 310, 320, 386,
+    15, 11, 4,
+    15, 16, 14, 16, 2, 8, 2, 12, 10, 22, 8, 20, 5,
+    156, 158, 250, 280, 282, 404,
+    { 436, 104, 604, 216 },
+    {   /* DT_TITLE */ { 436, 222, 604, 242, 236 }, { 436, 243, 604, 258, 254 }, { 436, 258, 604, 273, 269 },
+        { 436, 275, 604, 290, 287 }, { 436, 290, 604, 305, 302 }, { 450, 309, 614, 326, 322 },
+        { 420, 224, 620, 244, 240 }, { 420, 248, 620, 264, 261 }, { 420, 264, 620, 280, 277 } },
+    440, 318,
+    {  24, 353,  40, 369 }, {  32, 375, 608, 385 }, 365,
+    46, 32, 504, 608, 608,
+    {  0, 352, 0, 370, 366 }, {  0, 387, 608, 402, 399 }, {  0, 374, 608, 392, 388 },
+    9, 7
+ },
+ {  /* Large 760x540: 14 pt body, 18 pt headings, 20 pt title, Monaco 14 (8 px per character) */
+    760, 540, 30, 20, 22, 18, 14, 18, 14, 8, 36,
+    {
+        {   0,   0, 760,  30 }, {  10,   9,  22,  21 }, {  26,   9,  38,  21 }, { 192,  42, 630,  68 },
+        { 640,  41, 744,  69 }, {  16,  76, 472, 102 }, {  16, 108, 472, 394 }, {  16, 406, 744, 478 },
+        {   0,   0,   0,   0 }, {   0,   0,   0,   0 }, {  16, 492, 114, 520 }, { 126, 492, 254, 520 },
+        { 526, 492, 628, 520 }, { 640, 492, 744, 520 }, {  16,  42, 182,  68 }, { 306,  77, 472, 101 },
+        { 484, 108, 744, 394 }
+    },
+    {  17, 133, 471, 393 }, 15, 26,
+    {  17, 109, 470, 132 }, 126,
+    28, 262, 264, 340, 356, 368, 452,
+    18, 13, 5,
+    17, 19, 17, 19, 2, 8, 2, 12, 12, 24, 8, 24, 6,
+    170, 172, 300, 320, 322, 472,
+    { 530, 122, 698, 234 },
+    {   { 500, 244, 728, 270, 262 }, { 500, 272, 728, 292, 287 }, { 500, 293, 728, 313, 308 },
+        { 500, 318, 728, 338, 333 }, { 500, 339, 728, 359, 354 }, { 518, 364, 736, 384, 379 },
+        { 492, 244, 736, 270, 262 }, { 492, 276, 736, 296, 291 }, { 492, 296, 736, 316, 311 } },
+    508, 374,
+    {  26, 414,  44, 432 }, {  34, 438, 726, 449 }, 428,
+    54, 34, 616, 732, 732,
+    {  0, 413, 0, 433, 428 }, {  0, 452, 732, 470, 466 }, {  0, 437, 732, 457, 451 },
+    10, 9
+ }
+};
+static const McGeom *G = &kGeom10[0];
+static const McRect *kRects = kRects06;
+static int gV10 = 0, gMode = 0;
 
 static const char *const kLabels[W_COUNT] =
 {
@@ -59,16 +121,15 @@ static const char *const kLabels[W_COUNT] =
     "Back", "More results", "Stop", "Play", "", ""
 };
 
-/* inside the list well: rows on the left, the scroller on the right
-   ((1.0) under the column header 17,89,402,108) */
-#define LIST_IN_L (gV10 ? 17 : 13)
-#define LIST_IN_T (gV10 ? 113 : 78)
-#define LIST_IN_R (gV10 ? 403 : 467)
-#define LIST_IN_B (gV10 ? 333 : 238)
-#define SCROLL_W  (gV10 ? 15 : 12)
-#define ROW_H     (gV10 ? 22 : MC_ROW_H)
+/* inside the list well: rows on the left, the scroller on the right ((1.0) under the column header) */
+#define LIST_IN_L (gV10 ? G->in.l : 13)
+#define LIST_IN_T (gV10 ? G->in.t : 78)
+#define LIST_IN_R (gV10 ? G->in.r : 467)
+#define LIST_IN_B (gV10 ? G->in.b : 238)
+#define SCROLL_W  (gV10 ? G->scroll_w : 12)
+#define ROW_H     (gV10 ? G->row_h : MC_ROW_H)
 
-/* the LCD's insides */
+/* the LCD's insides (0.6) */
 #define LCD_GLYPH_L 20
 #define LCD_GLYPH_T 252
 #define LCD_TEXT_L  22
@@ -82,16 +143,25 @@ static void copy(char *d, const char *s, size_t n)
     d[k] = 0;
 }
 
-void mc_ui_layout(int v10)
+void mc_ui_layout(int mode)
 {
-    gV10 = v10 != 0;
-    kRects = gV10 ? kRects10 : kRects06;
+    gMode = mode <= 0 ? 0 : (mode >= MC_LAYOUT_LARGE ? MC_LAYOUT_LARGE : MC_LAYOUT_COMPACT);
+    gV10 = gMode != 0;
+    G = &kGeom10[gMode == MC_LAYOUT_LARGE ? 1 : 0];
+    kRects = gV10 ? G->rect : kRects06;
 }
 int mc_ui_layout_v10(void) { return gV10; }
-int mc_ui_win_w(void) { return gV10 ? MC_WIN10_W : MC_WIN_W; }
-int mc_ui_win_h(void) { return gV10 ? MC_WIN10_H : MC_WIN_H; }
-void mc_ui_poster_rect(McRect *r) { mc_rect_set(r, 436, 104, 604, 216); }
-int mc_ui_title_h(void) { return gV10 ? MC_TITLE10_H : MC_TITLE_H; }
+int mc_ui_layout_mode(void) { return gMode; }
+int mc_ui_win_w(void) { return gV10 ? G->w : MC_WIN_W; }
+int mc_ui_win_h(void) { return gV10 ? G->h : MC_WIN_H; }
+void mc_ui_poster_rect(McRect *r) { *r = G->poster; }
+int mc_ui_title_h(void) { return gV10 ? G->title_h : MC_TITLE_H; }
+int mc_ui_body_pt(void) { return gV10 ? G->body_pt : 12; }
+int mc_ui_head_pt(void) { return gV10 ? G->head_pt : 16; }
+int mc_ui_title_pt(void) { return gV10 ? G->title_pt : 16; }
+int mc_ui_mono_pt(void) { return gV10 ? G->mono_pt : 12; }
+int mc_ui_mono_w(void) { return gV10 ? G->mono_w : 7; }
+int mc_ui_desc_cols(void) { return gV10 ? G->desc_cols : MC_DESC_COLS; }
 
 void mc_ui_wrap2(const char *text, int cols, char *l1, char *l2, int max)
 {
@@ -526,9 +596,9 @@ static void render_list(const McUi *ui, McCanvas *cv)
     mc_skin_list_well(cv, &kRects[W_LIST], ui->focus == MC_FOC_LIST && ui->active && en);
     if (gV10)
     {   /* (1.0) column header, stripes, dot column at x306 */
-        mc_rect_set(&r, 17, 93, 402, 112);
+        r = G->hdr;
         mc_skin_fill(cv, &r, 0, 0xE4, 0xE4, 0xE1, 256);
-        mc_rect_set(&r, 17, 112, 402, 113);
+        mc_rect_set(&r, G->hdr.l, G->hdr.b, G->hdr.r, G->hdr.b + 1);
         mc_skin_fill(cv, &r, 0, 0xB5, 0xB5, 0xB0, 256);
         for (i = ui->top; i < ui->nrows && i < ui->top + MC_LIST_ROWS; i++)
         {
@@ -536,8 +606,8 @@ static void render_list(const McUi *ui, McCanvas *cv)
             mc_ui_row_rect(ui, i, &r);
             if (i == ui->sel) mc_skin_selection(cv, &r, ui->active && en);
             else if ((i - ui->top) & 1) mc_skin_fill(cv, &r, 0, 0xF3, 0xF5, 0xF8, 256);
-            if (d && i == ui->sel && ui->active && en) mc_skin_dot_halo(cv, 310, r.t + 11, d);
-            else if (d) mc_skin_dot(cv, 310, r.t + 11, d);
+            if (d && i == ui->sel && ui->active && en) mc_skin_dot_halo(cv, G->c_dot, r.t + G->dot_dy, d);
+            else if (d) mc_skin_dot(cv, G->c_dot, r.t + G->dot_dy, d);
         }
         scroller_rect(&s);
         mc_skin_scroller(cv, &s, ui->nrows, MC_LIST_ROWS, ui->top, en);
@@ -592,7 +662,7 @@ static void render_details(const McUi *ui, McCanvas *cv)
         mc_rect_set(&b, p.l + 30, p.t + 10, p.r - 30, p.b - 10);
         mc_skin_motif(cv, &b, 1);
     }
-    if (ui->det_dot) mc_skin_dot(cv, 440, 318, ui->det_dot);
+    if (ui->det_dot) mc_skin_dot(cv, G->det_dot_x, G->det_dot_y, ui->det_dot);
 }
 
 void mc_ui_render(const McUi *ui, McCanvas *cv, const McRect *clip)
@@ -632,7 +702,7 @@ void mc_ui_render(const McUi *ui, McCanvas *cv, const McRect *clip)
                     && !ui->busy && ui->field[0] == 0)
                 {
                     /* the host's stand-in for TextEdit's caret */
-                    if (gV10) mc_skin_caret(cv, b.l + 8, b.t + 5, b.b - 5);
+                    if (gV10) mc_skin_caret(cv, b.l + 8, b.t + G->caret_in, b.b - G->caret_in);
                     else mc_skin_caret(cv, b.l + 11, 36, 49);
                 }
                 break;
@@ -651,11 +721,9 @@ void mc_ui_render(const McUi *ui, McCanvas *cv, const McRect *clip)
                 {
                     if (ui->glyph != MC_GLYPH_NONE)
                     {
-                        mc_rect_set(&b, 24, 353, 40, 369);
-                        mc_skin_glyph(cv, &b, ui->glyph);
+                        mc_skin_glyph(cv, &G->lcd_glyph, ui->glyph);
                     }
-                    mc_rect_set(&b, 32, 375, 608, 385);
-                    mc_skin_progress10(cv, &b, ui->progress);
+                    mc_skin_progress10(cv, &G->lcd_prog, ui->progress);
                     break;
                 }
                 if (ui->glyph != MC_GLYPH_NONE)
@@ -719,41 +787,42 @@ static const char *mid_cut(const char *t, char *buf)
 }
 static int runs10(const McUi *ui, Runs *R)
 {
-    char cutA[130], cutB[130];   /* (F11) every text run is >= 12 pt: UI roles are MC Garamond Text 12 (Mac: FOND 280), headings MC Garamond */
-    int  w, v, i, en, tl;
+    char cutA[130], cutB[130];   /* (F11) every text run is >= the layout's body size (Compact 12, Large 14): UI roles are MC Garamond Text (Mac: FOND 280), headings MC Garamond */
+    int  w, v, i, en, tl, bp = G->body_pt, mp = G->mono_pt;
     McRect r, o;
     const McRect *k;
 
-    run(R, kLabels[W_TITLE], 44, 0, 596, MC_TITLE10_H, 19, MC_F_TITLE, 16,
+    run(R, kLabels[W_TITLE], 44, 0, G->w - 44, G->title_h, G->title_base, MC_F_TITLE, G->title_pt,
         MC_AL_CENTER, ui->active ? 34 : 120, ui->active ? 34 : 120,
         ui->active ? 36 : 122, 1);
     mc_ui_wrect(ui, W_FIELD, &r);
     if (ui->field[0] && ui->draw_field_text)
-        run(R, ui->field, r.l + 8, r.t + 2, r.r - 8, r.b - 2, 56, MC_F_UI, 12, MC_AL_LEFT, 0, 0, 0, 0);
+        run(R, ui->field, r.l + G->fld_dx, r.t + G->fld_dy, r.r - G->fld_dx, r.b - G->fld_dy, r.t + G->ctl_base, MC_F_UI, bp, MC_AL_LEFT, 0, 0, 0, 0);
     else if (ui->field[0] == 0)
         run(R, ui->placeholder[0] ? ui->placeholder : "Search Internet Archive",
-            r.l + 12, r.t + 2, r.r - 8, r.b - 2, 56, MC_F_UI, 12, MC_AL_LEFT, 158, 158, 162, 0);
+            r.l + G->ph_dx, r.t + G->fld_dy, r.r - G->fld_dx, r.b - G->fld_dy, r.t + G->ctl_base, MC_F_UI, bp, MC_AL_LEFT, 158, 158, 162, 0);
     if (mc_ui_shown(ui, W_SOURCE))
     {
         k = &kRects[W_SOURCE];
         en = (ui->flags[W_SOURCE] & MC_WF_ENABLED) != 0;
         grey(en, &v);
-        run(R, ui->src_label, 26, k->t, k->r - 22, k->b, 56, MC_F_UI, 12, MC_AL_LEFT, v, v, v, 0);
+        run(R, ui->src_label, k->l + G->src_dx, k->t, k->r - G->src_rx, k->b, k->t + G->ctl_base, MC_F_UI, bp, MC_AL_LEFT, v, v, v, 0);
     }
+    k = &kRects[W_HEADING];
     if (mc_ui_shown(ui, W_SUB))
     {
-        k = &kRects[W_SUB];
+        const McRect *s = &kRects[W_SUB];
         en = (ui->flags[W_SUB] & MC_WF_ENABLED) != 0;
         grey(en, &v);
-        run(R, ui->sub_label, k->l + 8, k->t, k->r - 20, k->b, k->t + 14, MC_F_UI, 12,
+        run(R, ui->sub_label, s->l + G->sub_dx, s->t, s->r - G->sub_rx, s->b, s->t + G->sub_base, MC_F_UI, bp,
             MC_AL_LEFT, v, v, v, 0);
-        run(R, ui->heading, 16, 68, 156, 90, 84, MC_F_HEAD, 16, MC_AL_LEFT, INK, 0);
-        run(R, ui->head_right, 158, 70, 250, 90, 84, MC_F_UI, 12, MC_AL_RIGHT, DIM, 0);
+        run(R, ui->heading, k->l, k->t, G->head_sub_r, k->b, k->t + G->head_base, MC_F_HEAD, G->head_pt, MC_AL_LEFT, INK, 0);
+        run(R, ui->head_right, G->hr_sub_l, k->t + G->hr_dy, G->hr_sub_r, k->b, k->t + G->head_base, MC_F_UI, bp, MC_AL_RIGHT, DIM, 0);
     }
     else
     {
-        run(R, ui->heading, 16, 68, 280, 90, 84, MC_F_HEAD, 16, MC_AL_LEFT, INK, 0);
-        run(R, ui->head_right, 282, 70, 404, 90, 84, MC_F_UI, 12, MC_AL_RIGHT, DIM, 0);
+        run(R, ui->heading, k->l, k->t, G->head_r, k->b, k->t + G->head_base, MC_F_HEAD, G->head_pt, MC_AL_LEFT, INK, 0);
+        run(R, ui->head_right, G->hr_l, k->t + G->hr_dy, G->hr_r, k->b, k->t + G->head_base, MC_F_UI, bp, MC_AL_RIGHT, DIM, 0);
     }
     for (w = W_SEARCH; w < W_COUNT; w++)
     {
@@ -762,17 +831,17 @@ static int runs10(const McUi *ui, Runs *R)
             || w == W_SOURCE || w == W_SUB || !mc_ui_shown(ui, w)) continue;
         en = (ui->flags[w] & MC_WF_ENABLED) != 0;
         grey(en, &v);
-        run(R, kLabels[w], k->l + 4, k->t, k->r - 4, k->b, k->t + 16, MC_F_BTN, 12,
+        run(R, kLabels[w], k->l + 4, k->t, k->r - 4, k->b, k->t + G->btn_base, MC_F_BTN, bp,
             MC_AL_CENTER, v, v, v, 0);
     }
-    /* list: column header, rows. Columns: title 26..236, length right at 296, dot 310, mark 320..386 */
-    run(R, "Title", 26, 93, 236, 112, 107, MC_F_UI, 12, MC_AL_LEFT, DIM, 0);
-    run(R, "Length", 238, 93, 296, 112, 107, MC_F_UI, 12, MC_AL_RIGHT, DIM, 0);
-    run(R, "On this Mac", 320, 93, 386, 112, 107, MC_F_UI, 12, MC_AL_LEFT, DIM, 0);
+    /* list: column header, rows */
+    run(R, "Title", G->c_title_l, G->hdr.t, G->c_title_r, G->hdr.b, G->hdr_base, MC_F_UI, bp, MC_AL_LEFT, DIM, 0);
+    run(R, "Length", G->c_len_l, G->hdr.t, G->c_len_r, G->hdr.b, G->hdr_base, MC_F_UI, bp, MC_AL_RIGHT, DIM, 0);
+    run(R, "On this Mac", G->c_mark_l, G->hdr.t, G->c_mark_r, G->hdr.b, G->hdr_base, MC_F_UI, bp, MC_AL_LEFT, DIM, 0);
     en = (ui->flags[W_LIST] & MC_WF_ENABLED) != 0;
     if (ui->nrows == 0)
         run(R, ui->list_hint, LIST_IN_L, LIST_IN_T, LIST_IN_R - SCROLL_W, LIST_IN_B,
-            (LIST_IN_T + LIST_IN_B) / 2 + 4, MC_F_UI, 12, MC_AL_CENTER, DIS, 0);
+            (LIST_IN_T + LIST_IN_B) / 2 + G->hint_dy, MC_F_UI, bp, MC_AL_CENTER, DIS, 0);
     for (i = ui->top; i < ui->nrows && i < ui->top + MC_LIST_ROWS; i++)
     {
         int hi = (i == ui->sel) && ui->active && en;
@@ -784,46 +853,47 @@ static int runs10(const McUi *ui, Runs *R)
                       : "\320";                     /* MacRoman en dash */
         mc_ui_row_rect(ui, i, &r);
         if (!mc_rect_sect(&r, R->clip, &o)) continue;
-        run(R, row->text, 26, r.t, 236, r.b, r.t + 15, MC_F_UI, 12, MC_AL_LEFT, tv, tv, tv, 0);
-        run(R, d, 238, r.t, 296, r.b, r.t + 15, MC_F_UI, 12, MC_AL_RIGHT, sv, sv, sv, 0);
+        run(R, row->text, G->c_title_l, r.t, G->c_title_r, r.b, r.t + G->row_base, MC_F_UI, bp, MC_AL_LEFT, tv, tv, tv, 0);
+        run(R, d, G->c_len_l, r.t, G->c_len_r, r.b, r.t + G->row_base, MC_F_UI, bp, MC_AL_RIGHT, sv, sv, sv, 0);
         if (mc_ui_row_dot(row))
-            run(R, mc_ui_row_mark(row), 320, r.t, 386, r.b, r.t + 15, MC_F_UI, 12,
+            run(R, mc_ui_row_mark(row), G->c_mark_l, r.t, G->c_mark_r, r.b, r.t + G->row_base, MC_F_UI, bp,
                 MC_AL_LEFT, tv, tv, tv, 0);
     }
     /* details panel */
+#define TB(x) G->d[x].l, G->d[x].t, G->d[x].r, G->d[x].b, G->d[x].base
     if (ui->det_title[0] == 0)
     {
-        run(R, "Nothing selected", 420, 224, 620, 244, 240, MC_F_HEAD, 14, MC_AL_CENTER, DIM, 0);
-        run(R, "Posters and details for", 420, 248, 620, 264, 261, MC_F_UI, 12, MC_AL_CENTER, DIS, 0);
-        run(R, "the selected film appear here.", 420, 264, 620, 280, 277, MC_F_UI, 12, MC_AL_CENTER, DIS, 0);
+        run(R, "Nothing selected", TB(DT_NO0), MC_F_HEAD, G->dtitle_pt, MC_AL_CENTER, DIM, 0);
+        run(R, "Posters and details for", TB(DT_NO1), MC_F_UI, bp, MC_AL_CENTER, DIS, 0);
+        run(R, "the selected film appear here.", TB(DT_NO2), MC_F_UI, bp, MC_AL_CENTER, DIS, 0);
     }
     else
     {
         McRect p;
         mc_ui_poster_rect(&p);
         if (ui->poster == MC_PST_LOADING)
-            run(R, "Loading poster\311", p.l, p.b - 26, p.r, p.b - 10, p.b - 14, MC_F_UI, 12,
+            run(R, "Loading poster\311", p.l, p.b - 26, p.r, p.b - 10, p.b - 14, MC_F_UI, bp,
                 MC_AL_CENTER, 187, 187, 182, 0);
-        run(R, ui->det_title, 436, 222, 604, 242, 236, MC_F_HEAD, 14, MC_AL_LEFT, INK, 0);
-        run(R, ui->det_meta1, 436, 243, 604, 258, 254, MC_F_UI, 12, MC_AL_LEFT, INK, 0);
-        run(R, ui->det_meta2, 436, 258, 604, 273, 269, MC_F_UI, 12, MC_AL_LEFT, INK, 0);
-        run(R, ui->det_desc[0], 436, 275, 604, 290, 287, MC_F_UI, 12, MC_AL_LEFT, DIM, 0);
-        run(R, ui->det_desc[1], 436, 290, 604, 305, 302, MC_F_UI, 12, MC_AL_LEFT, DIM, 0);
-        run(R, ui->det_mark, 450, 309, 614, 326, 322, MC_F_UI, 12, MC_AL_LEFT, INK, 0);
+        run(R, ui->det_title, TB(DT_TITLE), MC_F_HEAD, G->dtitle_pt, MC_AL_LEFT, INK, 0);
+        run(R, ui->det_meta1, TB(DT_M1), MC_F_UI, bp, MC_AL_LEFT, INK, 0);
+        run(R, ui->det_meta2, TB(DT_M2), MC_F_UI, bp, MC_AL_LEFT, INK, 0);
+        run(R, ui->det_desc[0], TB(DT_D0), MC_F_UI, bp, MC_AL_LEFT, DIM, 0);
+        run(R, ui->det_desc[1], TB(DT_D1), MC_F_UI, bp, MC_AL_LEFT, DIM, 0);
+        run(R, ui->det_mark, TB(DT_MARK), MC_F_UI, bp, MC_AL_LEFT, INK, 0);
     }
-    /* LCD: Monaco 12 for the status, the rate and the hint line (the LCD keeps Monaco) */
-    tl = ui->glyph != MC_GLYPH_NONE ? 46 : 32;
+    /* LCD: Monaco (Compact 12, Large 14) for the status, the rate and the hint line */
+    tl = ui->glyph != MC_GLYPH_NONE ? G->lcd_tl_g : G->lcd_tl;
     if (ui->glyph == MC_GLYPH_WARN || ui->glyph == MC_GLYPH_ERROR)
-        run(R, "!", 24, 353, 40, 369, 365, MC_F_LCDB, 12, MC_AL_CENTER, 255, 255, 255, 0);
-    run(R, mid_cut(ui->lcd_head, cutA), tl, 352, ui->lcd_right[0] ? 504 : 608, 370, 366, MC_F_MONO, 12,
+        run(R, "!", G->lcd_glyph.l, G->lcd_glyph.t, G->lcd_glyph.r, G->lcd_glyph.b, G->lcd_bang_base, MC_F_LCDB, mp, MC_AL_CENTER, 255, 255, 255, 0);
+    run(R, mid_cut(ui->lcd_head, cutA), tl, G->lcd_row1.t, ui->lcd_right[0] ? G->lcd_rl : G->lcd_rr, G->lcd_row1.b, G->lcd_row1.base, MC_F_MONO, mp,
         MC_AL_LEFT, 36, 54, 26, 0);
-    run(R, ui->lcd_right, 504, 352, 608, 370, 366, MC_F_MONO, 12, MC_AL_RIGHT, 36, 54, 26, 0);
+    run(R, ui->lcd_right, G->lcd_rl, G->lcd_row1.t, G->lcd_r, G->lcd_row1.b, G->lcd_row1.base, MC_F_MONO, mp, MC_AL_RIGHT, 36, 54, 26, 0);
     {
         const char *h = mid_cut(ui->lcd_hint[0] ? ui->lcd_hint : ui->lcd_detail, cutB);
         if (ui->progress >= 0)
-            run(R, h, 32, 387, 608, 402, 399, MC_F_MONO, 12, MC_AL_LEFT, 62, 94, 42, 0);
+            run(R, h, G->lcd_tl, G->lcd_hint_p.t, G->lcd_hint_p.r, G->lcd_hint_p.b, G->lcd_hint_p.base, MC_F_MONO, mp, MC_AL_LEFT, 62, 94, 42, 0);
         else
-            run(R, h, tl, 374, 608, 392, 388, MC_F_MONO, 12, MC_AL_LEFT, 62, 94, 42, 0);
+            run(R, h, tl, G->lcd_hint.t, G->lcd_hint.r, G->lcd_hint.b, G->lcd_hint.base, MC_F_MONO, mp, MC_AL_LEFT, 62, 94, 42, 0);
         if (R->n > 0 && h[0] && strcmp(R->out[R->n - 1].text, h) == 0)
             R->out[R->n - 1].trunc = MC_TR_MIDDLE;
     }
@@ -952,4 +1022,241 @@ int mc_ui_runs(const McUi *ui, const McRect *clip, McRun *out, int max)
             R.out[R.n - 1].trunc = MC_TR_MIDDLE;
     }
     return R.n;
+}
+
+/* =========== (F12) secondary windows: Preferences, Help, Credits, About (declared in mc_dlg.h; kept in this file so the Mac projects need no new source) =========== */
+
+typedef struct { short w, h, pt, head, mono, title; short l, r, y0, pitch, ih, lw, bh, bw, fl_dy, ft_dy, fc_dy, fgap, hbelow; } PrefsT;
+static const PrefsT kPrefs[2] =
+{   /* Compact (as 1.0 F11, plus the window-size row), Large */
+    { 420, 0, 12, 16, 12, 16, 24, 396, 16, 34, 18, 150, 20, 76, 0, 22, 20, 0, 114 },
+    { 500, 0, 14, 18, 14, 20, 28, 472, 20, 40, 22, 190, 28, 92, 0, 26, 24, 0, 120 }
+};
+static void put(McDlgItem *i, int l, int t, int r, int b, int base) { i->l = (short)l; i->t = (short)t; i->r = (short)r; i->b = (short)b; i->base = (short)base; }
+
+void mc_dlg_geom(int kind, int mode, int g3, McDlgGeom *g)
+{
+    int L = mode == MC_LAYOUT_LARGE;
+    memset(g, 0, sizeof *g);
+    g->body_pt = (short)(L ? 14 : 12); g->head_pt = (short)(L ? 18 : 16); g->mono_pt = (short)(L ? 14 : 12); g->title_pt = (short)(L ? 20 : 16);
+    if (kind == MC_DLG_PREFS)
+    {
+        const PrefsT *p = &kPrefs[L];
+        int i, y, yw, yf, n = g3 ? 5 : 4, bh = p->bh, base = L ? 16 : 14;
+        for (i = 0; i < 5; i++)
+            put(&g->it[PI_C0 + i], p->l, p->y0 + i * p->pitch, p->r, p->y0 + i * p->pitch + p->ih, p->y0 + i * p->pitch + base);
+        yw = p->y0 + n * p->pitch;
+        put(&g->it[PI_WLABEL], p->l, yw, p->l + p->lw, yw + p->ih, yw + base);
+        put(&g->it[PI_WBTN], p->l + p->lw + 8, yw - 1, p->r, yw + p->ih + 1, yw + base);
+        yf = yw + p->pitch;
+        y = yf;
+        put(&g->it[PI_FLABEL], p->l, y, p->r - p->bw - 8, y + p->ih, y + base);
+        put(&g->it[PI_FOLDER], p->l, y + p->ft_dy, p->r - p->bw - 8, y + p->ft_dy + p->ih, y + p->ft_dy + base);
+        put(&g->it[PI_CHOOSE], p->r - p->bw, y + p->fc_dy, p->r, y + p->fc_dy + bh, y + p->fc_dy + base);
+        g->w = p->w; g->h = (short)(y + p->hbelow);
+        put(&g->it[PI_OK], p->r - p->bw, g->h - (L ? 44 : 40), p->r, g->h - (L ? 16 : 20), g->h - (L ? 26 : 25));
+        put(&g->it[PI_CANCEL], p->r - 2 * p->bw - 10, g->it[PI_OK].t, p->r - p->bw - 10, g->it[PI_OK].b, g->it[PI_OK].base);
+        return;
+    }
+    if (kind == MC_DLG_HELP || kind == MC_DLG_CREDITS)
+    {
+        int w, h;
+        if (L) { w = kind == MC_DLG_HELP ? 520 : 480; h = kind == MC_DLG_HELP ? 400 : 320; }
+        else   { w = kind == MC_DLG_HELP ? 420 : 400; h = kind == MC_DLG_HELP ? 320 : 270; }
+        g->w = (short)w; g->h = (short)h;
+        if (L)
+        {
+            put(&g->it[TW_VIEW], 24, 20, w - 44, h - 64, 0);
+            put(&g->it[TW_SCROLL], w - 40, 19, w - 24, h - 63, 0);
+            put(&g->it[TW_OK], w - 116, h - 48, w - 24, h - 20, h - 29);
+        }
+        else
+        {
+            put(&g->it[TW_VIEW], 20, 16, w - 36, h - 52, 0);
+            put(&g->it[TW_SCROLL], w - 36, 15, w - 20, h - 51, 0);
+            put(&g->it[TW_OK], w - 96, h - 36, w - 20, h - 16, h - 22);
+        }
+        return;
+    }
+    /* About: Compact 400x270; Large 480x324 (x 1.2) */
+    if (!L)
+    {
+        g->w = 400; g->h = 270; g->title_pt = 22;
+        put(&g->it[AB_ART], 20, 34, 380, 130, 0);
+        put(&g->it[AB_URL1], 120, 160, 280, 174, 170);
+        put(&g->it[AB_URL2], 110, 176, 290, 190, 186);
+        put(&g->it[AB_CREDITS], 206, 232, 290, 256, 249);
+        put(&g->it[AB_OK], 300, 232, 380, 256, 249);
+        put(&g->it[AB_TITLE], 150, 50, 390, 74, 68);
+        put(&g->it[AB_VERSION], 150, 74, 390, 90, 86);
+        put(&g->it[AB_BY], 10, 138, 390, 156, 152);
+        put(&g->it[AB_LIBS], 10, 193, 390, 211, 207);
+        put(&g->it[AB_AI], 10, 208, 390, 226, 222);
+    }
+    else
+    {
+        g->w = 480; g->h = 324; g->title_pt = 26;
+        put(&g->it[AB_ART], 24, 41, 456, 156, 0);
+        put(&g->it[AB_URL1], 144, 192, 336, 209, 204);
+        put(&g->it[AB_URL2], 132, 211, 348, 228, 224);
+        put(&g->it[AB_CREDITS], 247, 278, 348, 307, 298);
+        put(&g->it[AB_OK], 360, 278, 456, 307, 298);
+        put(&g->it[AB_TITLE], 180, 60, 468, 89, 82);
+        put(&g->it[AB_VERSION], 180, 89, 468, 108, 103);
+        put(&g->it[AB_BY], 12, 165, 468, 187, 182);
+        put(&g->it[AB_LIBS], 12, 232, 468, 254, 248);
+        put(&g->it[AB_AI], 12, 250, 468, 272, 266);
+    }
+}
+
+void mc_dlg_about_render(const McDlgGeom *g, McCanvas *cv, int no_art)
+{
+    McRect m;
+    mc_rect_set(&m, 0, 0, g->w, g->h);
+    mc_skin_metal(cv, &m);
+    mc_skin_frame(cv, mc_ui_layout_mode() == MC_LAYOUT_LARGE ? 30 : MC_TITLE10_H);
+    if (mc_ui_layout_mode() == MC_LAYOUT_LARGE) mc_rect_set(&m, 10, 9, 22, 21); else mc_rect_set(&m, 9, 7, 21, 19);
+    mc_skin_round_button(cv, &m, 0, MC_ST_NORMAL);
+    if (no_art) { m.l = g->it[AB_ART].l; m.t = g->it[AB_ART].t; m.r = g->it[AB_ART].r; m.b = g->it[AB_ART].b; mc_skin_motif(cv, &m, 1); }
+    m.l = g->it[AB_CREDITS].l; m.t = g->it[AB_CREDITS].t; m.r = g->it[AB_CREDITS].r; m.b = g->it[AB_CREDITS].b; mc_skin_button(cv, &m, MC_BTN_PLAIN, MC_ST_NORMAL);
+    m.l = g->it[AB_OK].l; m.t = g->it[AB_OK].t; m.r = g->it[AB_OK].r; m.b = g->it[AB_OK].b; mc_skin_button(cv, &m, MC_BTN_PRIMARY, MC_ST_NORMAL);
+}
+
+static const char *const kCreditsP[] =
+{
+    "Classic Media Center 1.0 by smithwicks-red.",
+    "macTLS: TLS 1.2/1.3 for Mac OS 9, built on BearSSL (MIT licence).",
+    "MC Garamond: EB Garamond, SIL Open Font License 1.1, renamed.",
+    "H264 Classic / AVCDecLib: FFmpeg code under the LGPL 2.1 or later.",
+    "h264bsd: Apache License 2.0.",
+    "Built with AI assistance (Claude). Every build was tested on real Macs.", NULL
+};
+static const char *const kHelpP[] =
+{
+    "Searching. Pick a source with Command-1 to 5 (Internet Archive, PeerTube, YouTube, "
+    "Archive Collections, NASA), type a few words and press Return.",
+    "Playing. Select a film and press Return or click Play. The dot tells you what to "
+    "expect on this Mac: green plays now, a green ring probably plays, amber may stutter, "
+    "red is too heavy for this processor, grey will not play.",
+    "Posters. The panel on the right shows the selected film's poster and details. "
+    "Posters are fetched only when you pause on a row, never while a film plays. Turn "
+    "them off in Preferences to save memory.",
+    "Slow links. Download First (Options menu or Preferences) saves the whole film "
+    "before playing. Stop, Escape or Command-period cancels.",
+    "Keys. Tab moves between the field and the list; Command-[ goes back; Command-] "
+    "shows more results; Command-L copies the link of the selection.", NULL
+};
+int mc_dlg_text(int kind, char *out, long max)
+{
+    const char *const *p = kind == MC_DLG_HELP ? kHelpP : kCreditsP;
+    long n = 0;
+    int  i;
+    for (i = 0; p[i] != NULL; i++)
+    {
+        long k = (long)strlen(p[i]);
+        if (n + k + 3 >= max) break;
+        if (i > 0) { out[n++] = '\015'; out[n++] = '\015'; }
+        memcpy(out + n, p[i], (size_t)k); n += k;
+    }
+    out[n] = 0;
+    return (int)n;
+}
+
+/* ---- host mock-ups ---- */
+static int runs_n;
+static void drun(McRun *out, int max, const char *t, int l, int tt, int r, int b, int base, int role, int size, int align, int v)
+{
+    McRun *u;
+    size_t k = strlen(t);
+    if (runs_n >= max || k == 0) return;
+    u = &out[runs_n++];
+    if (k >= sizeof u->text) k = sizeof u->text - 1;
+    memcpy(u->text, t, k); u->text[k] = 0;
+    u->box.l = (short)l; u->box.t = (short)tt; u->box.r = (short)r; u->box.b = (short)b; u->base = (short)base;
+    u->role = (unsigned char)role; u->size = (unsigned char)size; u->align = (unsigned char)align; u->trunc = MC_TR_END;
+    u->rgb[0] = u->rgb[1] = u->rgb[2] = (unsigned char)v; u->emboss = 0;
+}
+
+int mc_dlg_runs(int kind, int mode, int g3, const char *win_choice, McRun *out, int max)
+{
+    McDlgGeom g;
+    const McDlgItem *i;
+    int bp, k;
+    mc_dlg_geom(kind, mode, g3, &g);
+    bp = g.body_pt; runs_n = 0;
+    if (kind == MC_DLG_PREFS)
+    {
+        static const char *const lab[5] = { MC_PREFS_C0, MC_PREFS_C1, MC_PREFS_C2, MC_PREFS_C3, MC_PREFS_C4 };
+        for (k = 0; k < (g3 ? 5 : 4); k++)
+        { i = &g.it[PI_C0 + k]; drun(out, max, lab[k], i->l + 22, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_LEFT, 0); }
+        i = &g.it[PI_WLABEL]; drun(out, max, MC_PREFS_WLABEL, i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_LEFT, 0);
+        i = &g.it[PI_WBTN]; drun(out, max, win_choice, i->l + 8, i->t, i->r - 20, i->b, i->base, MC_F_UI, bp, MC_AL_LEFT, 0);
+        i = &g.it[PI_FLABEL]; drun(out, max, MC_PREFS_FLABEL, i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_LEFT, 0);
+        i = &g.it[PI_FOLDER]; drun(out, max, "Media Center Downloads (beside the application)", i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_LEFT, 60);
+        i = &g.it[PI_CHOOSE]; drun(out, max, "Choose\311", i->l + 4, i->t, i->r - 4, i->b, i->base, MC_F_BTN, bp, MC_AL_CENTER, 0);
+        i = &g.it[PI_CANCEL]; drun(out, max, "Cancel", i->l + 4, i->t, i->r - 4, i->b, i->base, MC_F_BTN, bp, MC_AL_CENTER, 0);
+        i = &g.it[PI_OK]; drun(out, max, "OK", i->l + 4, i->t, i->r - 4, i->b, i->base, MC_F_BTN, bp, MC_AL_CENTER, 0);
+    }
+    else if (kind == MC_DLG_HELP || kind == MC_DLG_CREDITS)
+    {   /* the first lines, wrapped by character count (TextEdit wraps the real thing); line height = body * 1.3 */
+        char t[1200];
+        int cols = (g.it[TW_VIEW].r - g.it[TW_VIEW].l) * 100 / (bp * 46), y = g.it[TW_VIEW].t, lh = bp + bp / 4 + 2, n;
+        int p = 0;
+        char line[130];
+        n = mc_dlg_text(kind, t, (long)sizeof t);
+        while (p < n && y + lh <= g.it[TW_VIEW].b + 2)
+        {
+            int e = p, c = 0, brk = -1;
+            if (t[p] == '\015') { p++; y += lh; continue; }
+            while (e < n && t[e] != '\015' && c < cols) { if (t[e] == ' ') brk = e; e++; c++; }
+            if (e < n && t[e] != '\015' && brk > p) e = brk;
+            memcpy(line, t + p, (size_t)(e - p)); line[e - p] = 0;
+            drun(out, max, line, g.it[TW_VIEW].l, y, g.it[TW_VIEW].r, y + lh, y + bp + 1, MC_F_UI, bp, MC_AL_LEFT, 0);
+            p = e; while (p < n && t[p] == ' ') p++;
+            y += lh;
+        }
+        i = &g.it[TW_OK]; drun(out, max, "OK", i->l + 4, i->t, i->r - 4, i->b, i->base, MC_F_BTN, bp, MC_AL_CENTER, 0);
+    }
+    else
+    {
+        i = &g.it[AB_TITLE]; drun(out, max, "Classic Media Center", i->l, i->t, i->r, i->b, i->base, MC_F_HEAD, g.title_pt, MC_AL_LEFT, 30);
+        i = &g.it[AB_VERSION]; drun(out, max, MC_VARIANT_G3 ? "version 1.0 \341 G3 build" : "version 1.0 \341 G4 build", i->l, i->t, i->r, i->b, i->base, MC_F_MONO, g.mono_pt, MC_AL_LEFT, 30);
+        i = &g.it[AB_BY]; drun(out, max, "by smithwicks-red", i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_CENTER, 30);
+        i = &g.it[AB_URL1]; drun(out, max, "github.com/smithwicks-red", i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_CENTER, 30);
+        i = &g.it[AB_URL2]; drun(out, max, "smithwicks.freeshell.net", i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_CENTER, 30);
+        i = &g.it[AB_LIBS]; drun(out, max, MC_ABOUT_LIBS, i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_CENTER, 30);
+        i = &g.it[AB_AI]; drun(out, max, MC_ABOUT_AI, i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_CENTER, 30);
+        i = &g.it[AB_CREDITS]; drun(out, max, "Credits", i->l + 4, i->t, i->r - 4, i->b, i->base, MC_F_BTN, bp, MC_AL_CENTER, 0);
+        i = &g.it[AB_OK]; drun(out, max, "OK", i->l + 4, i->t, i->r - 4, i->b, i->base, MC_F_BTN, bp, MC_AL_CENTER, 0);
+    }
+    return runs_n;
+}
+
+void mc_dlg_render(int kind, int mode, int g3, McCanvas *cv)
+{
+    McDlgGeom g;
+    McRect r;
+    int k;
+    mc_dlg_geom(kind, mode, g3, &g);
+    if (kind == MC_DLG_ABOUT) { mc_dlg_about_render(&g, cv, 1); return; }
+    mc_rect_set(&r, 0, 0, g.w, g.h);
+    mc_skin_fill(cv, &r, 0, 0xDD, 0xDD, 0xDD, 256);
+    if (kind == MC_DLG_PREFS)
+    {
+        for (k = 0; k < (g3 ? 5 : 4); k++)
+        {
+            mc_rect_set(&r, g.it[PI_C0 + k].l, g.it[PI_C0 + k].t + 1, g.it[PI_C0 + k].l + 16, g.it[PI_C0 + k].t + 17);
+            mc_skin_checkbox(cv, &r, k == 1 ? 0 : 1, MC_ST_NORMAL);
+        }
+        mc_rect_set(&r, g.it[PI_WBTN].l, g.it[PI_WBTN].t, g.it[PI_WBTN].r, g.it[PI_WBTN].b); mc_skin_popup(cv, &r, MC_ST_NORMAL);
+        mc_rect_set(&r, g.it[PI_FOLDER].l, g.it[PI_FOLDER].t, g.it[PI_FOLDER].r, g.it[PI_FOLDER].b); mc_skin_frame_rect(cv, &r, 0x99, 0x99, 0x99);
+        mc_rect_set(&r, g.it[PI_CHOOSE].l, g.it[PI_CHOOSE].t, g.it[PI_CHOOSE].r, g.it[PI_CHOOSE].b); mc_skin_button(cv, &r, MC_BTN_PLAIN, MC_ST_NORMAL);
+        mc_rect_set(&r, g.it[PI_CANCEL].l, g.it[PI_CANCEL].t, g.it[PI_CANCEL].r, g.it[PI_CANCEL].b); mc_skin_button(cv, &r, MC_BTN_PLAIN, MC_ST_NORMAL);
+        mc_rect_set(&r, g.it[PI_OK].l, g.it[PI_OK].t, g.it[PI_OK].r, g.it[PI_OK].b); mc_skin_button(cv, &r, MC_BTN_PRIMARY, MC_ST_NORMAL);
+        return;
+    }
+    mc_rect_set(&r, g.it[TW_VIEW].l - 2, g.it[TW_VIEW].t - 2, g.it[TW_VIEW].r + 2, g.it[TW_VIEW].b + 2); mc_skin_fill(cv, &r, 0, 0xFF, 0xFF, 0xFF, 256);
+    mc_skin_frame_rect(cv, &r, 0x99, 0x99, 0x99);
+    mc_rect_set(&r, g.it[TW_SCROLL].l, g.it[TW_SCROLL].t, g.it[TW_SCROLL].r, g.it[TW_SCROLL].b); mc_skin_scroller(cv, &r, 40, 12, 0, 1);
+    mc_rect_set(&r, g.it[TW_OK].l, g.it[TW_OK].t, g.it[TW_OK].r, g.it[TW_OK].b); mc_skin_button(cv, &r, MC_BTN_PRIMARY, MC_ST_NORMAL);
 }

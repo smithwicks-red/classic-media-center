@@ -19,7 +19,8 @@ NAMES = {0: "1_search", 1: "2_results", 2: "2b_results_play_pressed",
          10: "8_youtube_results", 11: "9_collections_browse", 12: "10_nasa_results",
          13: "11_youtube_search", 14: "20_v10_ia_files", 15: "21_v10_youtube",
          16: "22_v10_idle", 17: "23_v10_marks", 18: "24_v10_longest",
-         50: "50_font_test", 99: "99_live"}
+         50: "50_font_test", 60: "60_L_ia_files", 61: "61_L_youtube", 62: "62_L_idle",
+         63: "63_L_marks", 64: "64_L_longest", 99: "99_live"}
 
 def read_dump(path):
     data = open(path, "rb").read()
@@ -51,7 +52,7 @@ def main(argv):
         for f in files:
             w, h, rb, px = read_dump(f)
             ref = open(os.path.join(rawdir, NAMES[number(f)] + ".xrgb"), "rb").read()
-            ok = px == ref and (w, h) in ((480, 360), (640, 460))
+            ok = px == ref and (w, h) in ((480, 360), (640, 460), (760, 540))
             print("  %-12s %dx%d rowBytes %d -> %s" % (os.path.basename(f), w, h, rb,
                   "== " + NAMES[number(f)] + ".xrgb" if ok else "DIFFERS"))
             bad += not ok

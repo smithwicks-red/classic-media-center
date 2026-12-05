@@ -106,6 +106,7 @@ void   HideDialogItem(DialogPtr theDialog, short itemNo);
 void   HiliteControl(ControlHandle theControl, short hiliteState);
 short  GetControlValue(ControlHandle theControl);
 void   SetControlValue(ControlHandle theControl, short newValue);
+void   SetControlTitle(ControlHandle theControl, ConstStr255Param title);   /* (F12) Controls.h */
 void   GetDialogItemText(Handle item, Str255 text);
 void   SetDialogItemText(Handle item, ConstStr255Param text);
 void   SelectDialogItemText(DialogPtr theDialog, short itemNo, short strtSel, short endSel);

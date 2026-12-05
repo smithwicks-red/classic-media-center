@@ -52,3 +52,17 @@ PoIdle event service during a poster fetch (repaint, Apple events, click/key can
 **Layout:** window still 640x460 (title strip 26 px, content 4 px lower, LCD 4 px taller, bottom margin 26 -> 20); 800x600 work area unchanged.
 ### NEEDS-GUEST (F11)
 Garamond Text 12 look at the real hinting (list rows, buttons); the 280 FOND/sfnt loads in the VM and on the Mini; SetControlFontStyle found and honoured by the Prefs/Help OK buttons and checkboxes; the one system Help menu with our item + Cmd-?; Monaco in the LCD; About/Help/Credits text positions at 12 pt.
+
+
+## F12: Large layout, bigger type, font fixes (build notes for the VM / Mini)
+
+**Source files the VM must receive** (everything else is unchanged from F11b; NO new .c file, mc_dlg.h is a header only):
+`mediacenter/MediaCenter.c, mc_layout.c, mc_layout.h, mc_dlg.h (NEW header), mc_demo.c, mc_demo.h, mc_opts.c, mc_opts.h`
+and BOTH font resource files `font/MC Garamond.r` (FOND/sfnt 279, rebuilt) and `font/MC Garamond Text.r` (FOND/sfnt 280, rebuilt);
+`font/*.rsrc` are the same data as raw forks. Rez both .r into the app as before (the ids are unchanged).
+
+Two layouts, picked once at start-up (`mo_layout_pick`, logged as "Window: ..."): Large 760x540 (14 pt body Garamond Text, 18 pt
+headings, 20 pt title, LCD Monaco 14 = 8 px/char) on a main screen >= 1024x768; Compact 640x460 (12 / 16 pt, Monaco 12) otherwise.
+Preferences > "Window size (next launch)": Automatic / Large / Compact (`window_size=` in "Media Center Prefs", written only when not
+Automatic); the choice takes effect at the next launch. Large forced on a screen smaller than 760x560 falls back to Compact (logged).
+Large fits an 800x600 screen under the menu bar (60 px spare).

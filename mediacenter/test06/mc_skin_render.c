@@ -26,8 +26,8 @@ static int gW = MC_WIN_W, gH = MC_WIN_H;
 #define W gW
 #define H gH
 
-static unsigned char gPix[MC_WIN10_W * MC_WIN10_H * 4];
-static unsigned char gTile[MC_WIN10_W * MC_WIN10_H * 4];
+static unsigned char gPix[MC_WIN_L_W * MC_WIN_L_H * 4];
+static unsigned char gTile[MC_WIN_L_W * MC_WIN_L_H * 4];
 static McRun gRuns[200];
 
 /* ---------------- crc32 ---------------- */
@@ -106,7 +106,8 @@ static void render_tiled(const McUi *ui, int n, unsigned char *pix)
 
 static const int kList[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, MC_DEMO_FONTTEST,
                              10, 11, 12, 13,     /* (0.7) sources */
-                             14, 15, 16, 17, 18 };   /* (1.0) 640x460 */
+                             14, 15, 16, 17, 18,    /* (1.0) 640x460 */
+                             60, 61, 62, 63, 64 };   /* (F12) 760x540 Large */
 #define NLIST ((int)(sizeof kList / sizeof kList[0]))
 
 static int scene_runs(const McUi *ui, int n, const McRect *all)
@@ -119,7 +120,7 @@ static int scene_runs(const McUi *ui, int n, const McRect *all)
 /* -d: "MC dump N" exactly as MediaCenter.c writes it */
 static int write_dump(const char *dir, int n, const unsigned char *pix)
 {
-    static unsigned char row[MC_WIN10_W * 4 + 64];
+    static unsigned char row[MC_WIN_L_W * 4 + 64];
     long rb = (long)W * 4 + 64;          /* 1984 at 480 wide, as 0.6 */
     unsigned char h[MC_DUMP_HDR];
     char  path[512];
@@ -183,6 +184,11 @@ int main(int argc, char **argv)
             f = fopen(path, "wb");
             if (f == NULL) { perror(path); return 1; }
             fwrite(gPix, 1, (size_t)W * H * 4, f);
+            fclose(f);
+            sprintf(path, "%s/%s.dim", argv[1], mc_demo_name(k));
+            f = fopen(path, "w");
+            if (f == NULL) { perror(path); return 1; }
+            fprintf(f, "%d %d\n", W, H);
             fclose(f);
             sprintf(path, "%s/%s.runs", argv[1], mc_demo_name(k));
             f = fopen(path, "w");

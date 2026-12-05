@@ -30,7 +30,7 @@ Files
  MCGaramond-Regular.ttf   the plain TrueType font (for the host mock-up)
  MC Garamond.rsrc         raw resource fork: FOND 279 + sfnt 279
  MC Garamond(.rdump/.idump/.r)  DeRez-style text of that fork; type 'FFIL', creator 'DMOV'
- build_mcgaramond.py, finish_font.py, rsrc_list.py, make_sample.py  how it was made
+ (F12) build_mcgaramond.py head, make_resources.py head, rsrc_to_r.py, f12_templates.json, test_fonts.py: how it is made now
 
 Not included: Italic (not needed for headings; the build script takes any
 EBGaramond12-*.otf, so it is a one-line change if wanted later).
@@ -53,3 +53,29 @@ Mac Roman code (an earlier MC Garamond 279 table was indexed by Latin-1 for
 codes 128-255; 1.0 regenerates it). The OFL and the credits are unchanged.
 Files: MCGaramondText-Regular.ttf, MC Garamond Text.rsrc / .r,
 build_mcgaramond_text.py, make_text_resources.py, rsrc.py (resource-fork I/O).
+
+F12 (Classic Media Center 1.0, 5 Dec 2026): both bundled faces rebuilt
+----------------------------------------------------------------------
+Both faces are now built by one script, build_mcgaramond.py (fontforge 20230101:
+"text" = MC Garamond Text, regular width; "head" = MC Garamond, outlines and
+advances scaled horizontally to 86 % as before), then make_resources.py
+(fontTools: names, vertical metrics, FOND, resource fork) and rsrc_to_r.py (the
+DeRez-style .r). The original MC Garamond scripts (build_mcgaramond.py,
+finish_font.py) were lost; the new head build reproduces them from the same
+source ("EB Garamond 12 Regular" 0.016, Debian fonts-ebgaramond): every glyph
+advance equals the shipped one (f12_templates.json keeps the old advance table;
+fontforge rounds some 0.86-scaled advances one unit differently, so the old
+ones are applied), except the two changes below. Changes, both faces:
+ - WORD SPACE widened (U+0020 and U+00A0): MC Garamond Text 409 -> 615/2048 em
+   (0.30 em: 3.6 px at 12 pt, 4.2 at 14 pt); MC Garamond 352 -> 530/2048 em
+   (0.26 em: 3.1 px at 12 pt, 4.7 at 18 pt). The originals gave 2.4 / 2.1 px at
+   12 pt, which QuickDraw rounds to 2 px: words ran together.
+ - DIGITS: MC Garamond now has the TABULAR LINING figures too (it had EB Garamond's
+   default old-style proportional figures, so "1:03:40" read "r:03:40"); MC Garamond
+   Text already had them. Digit glyphs are zero.tablining .. nine.tablining, one
+   advance (983 / 845 units) each.
+ - The FOND 279 width table is regenerated indexed by Mac Roman code (it was Latin-1
+   indexed above 127); the table is checked against the sfnt by test_fonts.py.
+ - Everything else (subset, quadratic outlines, em 2048, autoInstr hinting, names,
+   metrics, resource ids 279 / 280, OFL, credits) is unchanged. "MC Garamond.rdump"
+   was a duplicate of "MC Garamond.r" and is gone.

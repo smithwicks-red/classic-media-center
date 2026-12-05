@@ -14,6 +14,8 @@
 #define MC_DEMO_SCENES   19   /* N = 0..9 (0.6), 10..13 (0.7 sources),
                                  14..17 (1.0, 640x460 layout)           */
 #define MC_DEMO_V10_FIRST 14  /* mc_demo_scene selects mc_ui_layout(1) for these */
+#define MC_DEMO_L_FIRST  60   /* (F12) N = 60..64: the five 1.0 scenes in the 760x540 Large layout */
+#define MC_DEMO_L_LAST   64
 #define MC_DEMO_FONTTEST 50   /* N = 50: the U2 font test              */
 #define MC_DEMO_LIVE     99   /* N = 99: the live window (shell only)  */
 

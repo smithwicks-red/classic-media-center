@@ -30,6 +30,7 @@ typedef struct McOpts
     int dl_first;       /* download_first=on|off   (default off)        */
     int insecure;       /* skip_cert_checks=on|off (default off)        */
     int posters;        /* posters=on|off          (default on)         */
+    int winsize;        /* (F12) window_size=auto|large|compact (default auto) */
     char dlfolder[256]; /* downloads_folder=<HFS path>; "" = default
                            "Media Center Downloads" beside the app      */
     /* (F10 R10#5) the folder the path resolved to (not in the file) */
@@ -49,6 +50,19 @@ int  mo_dlfolder_resolve(McOpts *o, int (*resolve)(void *ref, const char *path, 
 /* (F10 R10#7) Choose... in Preferences: not while a stream is live or a
    download is running */
 int  mo_choose_allowed(int busy, int streaming);
+
+/* (F12) the window layout: Automatic picks Large on a main screen >= 1024x768, else Compact; Large/Compact force
+   it (Large only when the 760x540 window fits under the 20-px menu bar: screen >= 760x560, else Compact is used and
+   the reason says so). Returns 1 = Compact, 2 = Large (the mc_ui_layout() values); why gets one log sentence. */
+#define MO_WIN_AUTO    0
+#define MO_WIN_LARGE   1
+#define MO_WIN_COMPACT 2
+#define MO_AUTO_MIN_W  1024
+#define MO_AUTO_MIN_H  768
+#define MO_LARGE_MIN_W 760     /* window 760 wide */
+#define MO_LARGE_MIN_H 560     /* window 540 high + menu bar 20 */
+int  mo_layout_pick(int pref, int scr_w, int scr_h, char *why, long whyMax);
+const char *mo_winsize_name(int pref);   /* "Automatic" / "Large" / "Compact" */
 
 void mo_defaults(McOpts *o, int variant_g3);
 /* the 0.8 lines for the prefs file (not the source=/sub= lines). Empty

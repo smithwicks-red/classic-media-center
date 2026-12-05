@@ -181,7 +181,8 @@
 #include "mc_ui.h"            /* (0.6) portable controller (host-tested) */
 #include "mc_demo.h"          /* (0.6) demo scenes, dump header          */
 #include <Processes.h>         /* (0.8) who is in front (QuickTime Player) */
-#include "mc_opts.h"          /* (0.8) options, prefs lines, variant notes */
+#include "mc_opts.h"
+#include "mc_dlg.h"          /* (0.8) options, prefs lines, variant notes */
 #include "mc_depth.h"         /* (0.8) depth state machine (host-tested) */
 #include "mc_depth_mac.h"     /* (0.8) HasDepth / SetDepth (Mac only)    */
 #include <ImageCompression.h>     /* (1.0 guest fix) GraphicsImporter */
@@ -1501,6 +1502,7 @@ static void SkinOsEvent(EventRecord *ev);
 
 static short gFontHead = 0, gFontUI = 1, gFontSmall = 1, gFontBtn = 0;
 static short gFontText = 0;   /* (F11) MC Garamond Text 12 (FOND 280), else Geneva */
+static int   gLayoutMode = 1;  /* (F12) MC_LAYOUT_COMPACT / MC_LAYOUT_LARGE, picked once in SkinOpen (mo_layout_pick) */
 static short gFontMono = 4;   /* (F11) Monaco: the LCD */
 static int   gTextFound = 0, gTextFromApp = 0;
 static short gFontTest[3];    /* MC Garamond, Hoefler Text, Palatino     */
@@ -2711,13 +2713,13 @@ static void DetailsSync(void)
             const McFile *f = &gMeta.files[row];
             mc_meta_line1(0, f->dur_s, f->width, f->height, ui->det_meta1, sizeof ui->det_meta1);
             mc_meta_line2(f->format, 0, f->size, ui->det_meta2, sizeof ui->det_meta2);
-            mc_ui_wrap2(gMeta.title, MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+            mc_ui_wrap2(gMeta.title, mc_ui_desc_cols(), ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         }
         else if (row < gSearch.count)
         {
             mc_meta_line1(0, gSearch.hits[row].dur_s, 0, 0, ui->det_meta1, sizeof ui->det_meta1);
             if (ui->det_meta1[0] == 0 && gSearch.prov == MCP_ID_NASA) mc_dur_or_dash(0L, ui->det_meta1);   /* (F10 R10#16) "-" until known */
-            mc_ui_wrap2(gSearch.hits[row].author, MC_DESC_COLS, ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
+            mc_ui_wrap2(gSearch.hits[row].author, mc_ui_desc_cols(), ui->det_desc[0], ui->det_desc[1], (int)sizeof ui->det_desc[0]);
         }
         dot = mc_ui_row_dot(&ui->rows[row]);
         if (dot)
@@ -2964,13 +2966,13 @@ static int CtlFontText(ControlHandle c)
                 && FindSymbol(conn, nm, &sym, &cls) != noErr) sym = NULL;
         }
         gCtlFontProc = (McCtlFontProc)sym;
-        LogOnly(sym != NULL ? "Dialogs: controls in MC Garamond Text 12.\n"
+        LogOnly(sym != NULL ? "Dialogs: controls in MC Garamond Text (body size of the layout).\n"
                             : "Dialogs: SetControlFontStyle not found; controls keep the system font.\n");
     }
     if (gCtlFontProc == NULL) return 0;
     memset(&fs, 0, sizeof fs);
     fs.flags = (short)(kControlUseFontMask | kControlUseSizeMask);
-    fs.font = gFontText; fs.size = 12;
+    fs.font = gFontText; fs.size = (short)mc_ui_body_pt();
     return (*gCtlFontProc)(c, &fs) == noErr;
 }
 
@@ -2987,7 +2989,7 @@ static DialogPtr DlgNew(Handle ditl, const char *t, short w, short h)
     {
         short n, i, ty; Handle ih; Rect ir;
         SetPort(d);
-        TextFont(gFontText); TextSize(12); TextFace(0);   /* static text draws in the port's font */
+        TextFont(gFontText); TextSize((short)mc_ui_body_pt()); TextFace(0);   /* static text draws in the port's font (Compact 12, Large 14) */
         n = (short)(**(short **)ditl + 1);
         for (i = 1; i <= n; i++)
         {
@@ -3019,32 +3021,68 @@ static void DlgText(DialogPtr d, short item, const char *s)
     SetDialogItemText(h, p);
 }
 
+/* (F12) the Window-size button: a pop-up menu of Automatic / Large / Compact at the button (as SkinPopup) */
+static void PrefsWinPopup(DialogPtr d, short item, int *pref)
+{
+    MenuHandle m;
+    Str255     p;
+    short      t; Handle h; Rect r; Point pt;
+    long       mr;
+    int        i;
+    GetDialogItem(d, item, &t, &h, &r);
+    p[0] = 0;
+    m = NewMenu(kMenuPopup, p);
+    if (m == NULL) return;
+    for (i = 0; i < 3; i++) AppendLiteral(m, mo_winsize_name(i), 0);
+    CheckItem(m, (short)(*pref + 1), true);
+    InsertMenu(m, -1);
+    SetPort(d);
+    pt.h = r.left; pt.v = r.top;
+    LocalToGlobal(&pt);
+    mr = PopUpMenuSelect(m, pt.v, pt.h, (short)(*pref + 1));
+    DeleteMenu(kMenuPopup);
+    DisposeMenu(m);
+    if ((short)(mr >> 16) == kMenuPopup && (mr & 0xFFFF) >= 1 && (mr & 0xFFFF) <= 3)
+    {
+        Str255 ts;
+        *pref = (int)(mr & 0xFFFF) - 1;
+        CToPStr(mo_winsize_name(*pref), ts);
+        SetControlTitle((ControlHandle)h, ts);
+    }
+}
+
 /* Preferences (Edit > Preferences... Cmd-;): standard Platinum movable
    modal dialog. Items: 1 OK, 2 Cancel, 3-7 checkboxes, 8 folder path,
-   9 Choose..., 10 "Downloads folder:", 11 hints */
+   9 Choose..., 10 "Downloads folder:", 11 "Window size", 12 its pop-up button.
+   (F12) geometry and the body size come from mc_dlg_geom (Compact 12 pt / Large 14 pt). */
 static void DoPrefs(void)
 {
     Handle    ditl = NewHandleClear(2);
     DialogPtr d;
     McOpts    o = gOpts;
-    short     hit, h = MC_VARIANT_G3 ? 328 : 294, y = MC_VARIANT_G3 ? 214 : 180;
+    McDlgGeom g;
+    short     hit;
     char      path[256];
     short     pv = 0;
     long      pd = 0;
     int       lock = !mo_choose_allowed(gBusy, mcs_streaming());   /* (F10 R10#7) */
     if (ditl == NULL || gBusy) return;
-    AddItem(ditl, (short)(h - 40), 320, (short)(h - 20), 396, ctrlItem + btnCtrl, "OK");
-    AddItem(ditl, (short)(h - 40), 230, (short)(h - 20), 306, ctrlItem + btnCtrl, "Cancel");
-    AddItem(ditl,  16, 24,  34, 396, ctrlItem + chkCtrl, "Download first (save, then play)");
-    AddItem(ditl,  50, 24,  68, 396, ctrlItem + chkCtrl, "Skip certificate checks (unsafe)");
-    AddItem(ditl,  84, 24, 102, 396, ctrlItem + chkCtrl, "Sharp first (larger pictures first)");
-    AddItem(ditl, 118, 24, 136, 396, ctrlItem + chkCtrl, "Show posters");
-    AddItem(ditl, 152, 24, 170, 396, ctrlItem + chkCtrl,
-            MC_VARIANT_G3 ? "Switch to Thousands while playing" : "");
-    AddItem(ditl, (short)(y + 22), 24, (short)(y + 40), 300, statText, "");
-    AddItem(ditl, (short)(y + 20), 310, (short)(y + 40), 396, ctrlItem + btnCtrl, "Choose\311");
-    AddItem(ditl, y, 24, (short)(y + 18), 300, statText, "Downloads folder:");
-    d = DlgNew(ditl, "Preferences", 420, h);
+    mc_dlg_geom(MC_DLG_PREFS, mc_ui_layout_mode(), MC_VARIANT_G3, &g);
+#define PIT(k) g.it[k].t, g.it[k].l, g.it[k].b, g.it[k].r
+    AddItem(ditl, PIT(PI_OK), ctrlItem + btnCtrl, "OK");
+    AddItem(ditl, PIT(PI_CANCEL), ctrlItem + btnCtrl, "Cancel");
+    AddItem(ditl, PIT(PI_C0), ctrlItem + chkCtrl, MC_PREFS_C0);
+    AddItem(ditl, PIT(PI_C1), ctrlItem + chkCtrl, MC_PREFS_C1);
+    AddItem(ditl, PIT(PI_C2), ctrlItem + chkCtrl, MC_PREFS_C2);
+    AddItem(ditl, PIT(PI_C3), ctrlItem + chkCtrl, MC_PREFS_C3);
+    AddItem(ditl, PIT(PI_C4), ctrlItem + chkCtrl, MC_VARIANT_G3 ? MC_PREFS_C4 : "");
+    AddItem(ditl, PIT(PI_FOLDER), statText, "");
+    AddItem(ditl, PIT(PI_CHOOSE), ctrlItem + btnCtrl, "Choose\311");
+    AddItem(ditl, PIT(PI_FLABEL), statText, MC_PREFS_FLABEL);
+    AddItem(ditl, PIT(PI_WLABEL), statText, MC_PREFS_WLABEL);
+    AddItem(ditl, PIT(PI_WBTN), ctrlItem + btnCtrl, mo_winsize_name(o.winsize));
+#undef PIT
+    d = DlgNew(ditl, "Preferences", g.w, g.h);
     if (d == NULL) return;
     (void)SetDialogDefaultItem(d, 1);
     (void)SetDialogCancelItem(d, 2);
@@ -3068,6 +3106,7 @@ static void DoPrefs(void)
         if (hit == 5) o.smooth = DlgGet(d, 5);
         if (hit == 6) o.posters = !DlgGet(d, 6);
         if (hit == 7) o.depth16 = !DlgGet(d, 7);
+        if (hit == 12) PrefsWinPopup(d, 12, &o.winsize);
         if (hit == 9 && !lock)
         {
             path[0] = 0;
@@ -3080,14 +3119,16 @@ static void DoPrefs(void)
     PortWin();
     if (hit == 1)
     {
+        int wchg = o.winsize != gOpts.winsize;
         gOpts = o;
         Opts10Apply();
         SavePrefs();
+        if (wchg) UIStatus("The new window size takes effect the next time Media Center opens.");
     }
 }
 
 /* Credits / Help: a Platinum window, TextEdit + a scroll bar, OK */
-static void TextWindow(const char *title, const char *text, Handle res, short w, short h)
+static void TextWindow(const char *title, const char *text, Handle res, const McDlgGeom *dg)
 {
     Rect          b, scr = qd.screenBits.bounds, vr, sr, okr;
     Str255        t;
@@ -3098,7 +3139,8 @@ static void TextWindow(const char *title, const char *text, Handle res, short w,
     WindowPtr     ww;
     ControlHandle hc;
     Point         pt;
-    short         part, l = (short)((scr.right - scr.left - w) / 2), tp = (short)((scr.bottom - scr.top - h) / 3 + 20);
+    short         w = dg->w, h = dg->h;
+    short         part, l = (short)((scr.right - scr.left - dg->w) / 2), tp = (short)((scr.bottom - scr.top - dg->h) / 3 + 20);
     short         lines, vis, top = 0, nt;
     int           done = 0, moved = 0;
     SetRect(&b, l, tp, l + w, tp + h);
@@ -3106,16 +3148,16 @@ static void TextWindow(const char *title, const char *text, Handle res, short w,
     win = NewCWindow(NULL, &b, t, true, movableDBoxProc, (WindowPtr)-1L, false, 0);
     if (win == NULL) return;
     SetPort(win);
-    TextFont(gFontText); TextSize(12);          /* (F11) MC Garamond Text 12 */
-    SetRect(&vr, 20, 16, (short)(w - 36), (short)(h - 52));
+    TextFont(gFontText); TextSize((short)dg->body_pt);          /* (F12) MC Garamond Text, Compact 12 / Large 14 */
+    SetRect(&vr, dg->it[TW_VIEW].l, dg->it[TW_VIEW].t, dg->it[TW_VIEW].r, dg->it[TW_VIEW].b);
     te = TENew(&vr, &vr);
     if (te == NULL) { DisposeWindow(win); PortWin(); return; }
     if (res != NULL) { HLock(res); TESetText(*res, GetHandleSize(res), te); HUnlock(res); }
     else TESetText(text, (long)strlen(text), te);
-    SetRect(&sr, (short)(w - 36), 15, (short)(w - 20), (short)(h - 51));
+    SetRect(&sr, dg->it[TW_SCROLL].l, dg->it[TW_SCROLL].t, dg->it[TW_SCROLL].r, dg->it[TW_SCROLL].b);
     lines = (**te).nLines; vis = (short)((vr.bottom - vr.top) / (**te).lineHeight);
     sb = NewControl(win, &sr, "\p", true, 0, 0, (short)(lines > vis ? lines - vis : 0), scrollBarProc, 0);
-    SetRect(&okr, (short)(w - 96), (short)(h - 36), (short)(w - 20), (short)(h - 16));
+    SetRect(&okr, dg->it[TW_OK].l, dg->it[TW_OK].t, dg->it[TW_OK].r, dg->it[TW_OK].b);
     ok = NewControl(win, &okr, "\pOK", true, 0, 0, 1, pushButProc, 0);
     (void)CtlFontText(ok);
     while (!done && !gQuit)
@@ -3168,32 +3210,22 @@ static void TextWindow(const char *title, const char *text, Handle res, short w,
     PortWin();
 }
 
-static const char kCredits[] =
-    "Classic Media Center 1.0 by smithwicks-red.\015\015"
-    "macTLS: TLS 1.2/1.3 for Mac OS 9, built on BearSSL (MIT licence).\015\015"
-    "MC Garamond: EB Garamond, SIL Open Font License 1.1, renamed.\015\015"
-    "H264 Classic / AVCDecLib: FFmpeg code under the LGPL 2.1 or later.\015\015"
-    "h264bsd: Apache License 2.0.\015\015"
-    "Built with AI assistance (Claude). Every build was tested on real Macs.";
-static const char kHelp[] =
-    "Searching. Pick a source with Command-1 to 5 (Internet Archive, PeerTube, YouTube, "
-    "Archive Collections, NASA), type a few words and press Return.\015\015"
-    "Playing. Select a film and press Return or click Play. The dot tells you what to "
-    "expect on this Mac: green plays now, a green ring probably plays, amber may stutter, "
-    "red is too heavy for this processor, grey will not play.\015\015"
-    "Posters. The panel on the right shows the selected film's poster and details. "
-    "Posters are fetched only when you pause on a row, never while a film plays. Turn "
-    "them off in Preferences to save memory.\015\015"
-    "Slow links. Download First (Options menu or Preferences) saves the whole film "
-    "before playing. Stop, Escape or Command-period cancels.\015\015"
-    "Keys. Tab moves between the field and the list; Command-[ goes back; Command-] "
-    "shows more results; Command-L copies the link of the selection.";
-
-static void DoCredits(void) { TextWindow("Credits", kCredits, NULL, 400, 270); }
+static void DoCredits(void)
+{
+    static char buf[1200];
+    McDlgGeom   g;
+    mc_dlg_geom(MC_DLG_CREDITS, mc_ui_layout_mode(), 0, &g);
+    (void)mc_dlg_text(MC_DLG_CREDITS, buf, (long)sizeof buf);
+    TextWindow("Credits", buf, NULL, &g);
+}
 static void DoHelp(void)
 {
-    Handle h = GetResource('TEXT', kTextHelp);
-    TextWindow("Classic Media Center Help", kHelp, h, 420, 320);
+    static char buf[1200];
+    McDlgGeom   g;
+    Handle      h = GetResource('TEXT', kTextHelp);
+    mc_dlg_geom(MC_DLG_HELP, mc_ui_layout_mode(), 0, &g);
+    (void)mc_dlg_text(MC_DLG_HELP, buf, (long)sizeof buf);
+    TextWindow("Classic Media Center Help", buf, h, &g);
 }
 
 /* About: the only brushed-metal secondary window. 400x270 GWorld, metal
@@ -3206,67 +3238,60 @@ static void DoAbout10(void)
     GWorldPtr   gw = NULL;
     PixMapHandle pm;
     McCanvas    cv;
-    McRect      m;
+    McDlgGeom   g;
     PicHandle   pic;
     Str255      t;
     EventRecord ev;
     WindowPtr   ww;
     Point       pt;
-    short       l = (short)((scr.right - scr.left - 400) / 2), tp = (short)((scr.bottom - scr.top - 270) / 3 + 20);
+    short       l, tp, cx, bp;
     int         done = 0, moved = 0, credits = 0;
     CGrafPtr    sp;
     GDHandle    sd;
     RGBColor    ink = { 0x1E1E, 0x1E1E, 0x1C1C }, link = { 0x1F1F, 0x4F4F, 0xB8B8 },
                 lcd = { 0x2424, 0x3636, 0x1A1A };
-    SetRect(&all, 0, 0, 400, 270);
-    SetRect(&b, l, tp, l + 400, tp + 270);
+    mc_dlg_geom(MC_DLG_ABOUT, mc_ui_layout_mode(), 0, &g);     /* (F12) Compact 400x270 / Large 480x324 */
+    bp = g.body_pt; cx = (short)(g.w / 2);
+    l = (short)((scr.right - scr.left - g.w) / 2); tp = (short)((scr.bottom - scr.top - g.h) / 3 + 20);
+    SetRect(&all, 0, 0, g.w, g.h);
+    SetRect(&b, l, tp, l + g.w, tp + g.h);
+    SetRect(&art, g.it[AB_ART].l, g.it[AB_ART].t, g.it[AB_ART].r, g.it[AB_ART].b);
+    SetRect(&l1, g.it[AB_URL1].l, g.it[AB_URL1].t, g.it[AB_URL1].r, g.it[AB_URL1].b);
+    SetRect(&l2, g.it[AB_URL2].l, g.it[AB_URL2].t, g.it[AB_URL2].r, g.it[AB_URL2].b);
+    SetRect(&cr, g.it[AB_CREDITS].l, g.it[AB_CREDITS].t, g.it[AB_CREDITS].r, g.it[AB_CREDITS].b);
+    SetRect(&okr, g.it[AB_OK].l, g.it[AB_OK].t, g.it[AB_OK].r, g.it[AB_OK].b);
     GetGWorld(&sp, &sd);                       /* (F10 R10#8) port AND device, restored below */
     if (NewGWorld(&gw, 32, &all, NULL, NULL, 0) != noErr) { SkinAbout(); return; }
     win = NewCWindow(NULL, &b, "\pAbout Classic Media Center", true, plainDBox, (WindowPtr)-1L, false, 0);
     if (win == NULL) { DisposeGWorld(gw); return; }
     pm = GetGWorldPixMap(gw);
-    SetRect(&art, 20, 34, 380, 130);
-    SetRect(&l1, 120, 160, 280, 174);
-    SetRect(&l2, 110, 176, 290, 190);
-    SetRect(&cr, 206, 232, 290, 256);
-    SetRect(&okr, 300, 232, 380, 256);
     while (!done && !gQuit)
     {
         if (LockPixels(pm))
         {
-            mc_canvas_init(&cv, (unsigned char *)GetPixBaseAddr(pm), (long)((**pm).rowBytes & 0x3FFF), 400, 270);
-            mc_rect_set(&m, 0, 0, 400, 270);
-            mc_skin_metal(&cv, &m);
-            mc_skin_frame(&cv, MC_TITLE10_H);
-            mc_rect_set(&m, 9, 7, 21, 19); mc_skin_round_button(&cv, &m, 0, MC_ST_NORMAL);
+            mc_canvas_init(&cv, (unsigned char *)GetPixBaseAddr(pm), (long)((**pm).rowBytes & 0x3FFF), g.w, g.h);
             pic = GetPicture(kPictAbout);
-            if (pic == NULL)
-            {
-                mc_rect_set(&m, art.left, art.top, art.right, art.bottom);
-                mc_skin_motif(&cv, &m, 1);
-            }
-            mc_rect_set(&m, cr.left, cr.top, cr.right, cr.bottom); mc_skin_button(&cv, &m, MC_BTN_PLAIN, MC_ST_NORMAL);
-            mc_rect_set(&m, okr.left, okr.top, okr.right, okr.bottom); mc_skin_button(&cv, &m, MC_BTN_PRIMARY, MC_ST_NORMAL);
+            mc_dlg_about_render(&g, &cv, pic == NULL);        /* metal, frame, close button, buttons (+ motif when no art) */
             SetGWorld(gw, NULL);
             if (pic != NULL) DrawPicture(pic, &art);
-            TextFont(gFontHead); TextSize(22); RGBForeColor(&lcd);
-            MoveTo(150, 68); CToPStr("Classic Media Center", t); DrawString(t);
-            TextFont(4); TextSize(12);                         /* Monaco */
-            MoveTo(150, 86);
+            TextFont(gFontHead); TextSize((short)g.title_pt); RGBForeColor(&lcd);
+            MoveTo(g.it[AB_TITLE].l, g.it[AB_TITLE].base); CToPStr("Classic Media Center", t); DrawString(t);
+            TextFont(4); TextSize((short)g.mono_pt);                         /* Monaco */
+            MoveTo(g.it[AB_VERSION].l, g.it[AB_VERSION].base);
             CToPStr(MC_VARIANT_G3 ? "version 1.0 \341 G3 build" : "version 1.0 \341 G4 build", t); DrawString(t);
-            TextFont(gFontText); TextSize(12); RGBForeColor(&ink);   /* (F11) >= 12 pt, Garamond */
-            CToPStr("by smithwicks-red", t); MoveTo((short)(200 - StringWidth(t) / 2), 152); DrawString(t);
+            TextFont(gFontText); TextSize(bp); RGBForeColor(&ink);   /* (F12) body size of the layout */
+            CToPStr("by smithwicks-red", t); MoveTo((short)(cx - StringWidth(t) / 2), g.it[AB_BY].base); DrawString(t);
             RGBForeColor(&link); TextFace(underline);
-            CToPStr("github.com/smithwicks-red", t); MoveTo((short)(200 - StringWidth(t) / 2), 170); DrawString(t);
-            CToPStr("smithwicks.freeshell.net", t); MoveTo((short)(200 - StringWidth(t) / 2), 186); DrawString(t);
-            TextFace(0); RGBForeColor(&ink); TextSize(12);
-            CToPStr("macTLS \341 BearSSL \341 EB Garamond \341 H264 Classic \341 h264bsd", t);
-            MoveTo((short)(200 - StringWidth(t) / 2), 207); DrawString(t);
-            CToPStr("Built with AI assistance (Claude)", t);
-            MoveTo((short)(200 - StringWidth(t) / 2), 222); DrawString(t);
-            TextSize(12); TextFont(gFontText);
-            MoveTo((short)(248 - StringWidth("\pCredits") / 2), 249); DrawString("\pCredits");
-            MoveTo((short)(340 - StringWidth("\pOK") / 2), 249); DrawString("\pOK");
+            CToPStr("github.com/smithwicks-red", t); MoveTo((short)(cx - StringWidth(t) / 2), g.it[AB_URL1].base); DrawString(t);
+            CToPStr("smithwicks.freeshell.net", t); MoveTo((short)(cx - StringWidth(t) / 2), g.it[AB_URL2].base); DrawString(t);
+            TextFace(0); RGBForeColor(&ink); TextSize(bp);
+            CToPStr(MC_ABOUT_LIBS, t);
+            MoveTo((short)(cx - StringWidth(t) / 2), g.it[AB_LIBS].base); DrawString(t);
+            CToPStr(MC_ABOUT_AI, t);
+            MoveTo((short)(cx - StringWidth(t) / 2), g.it[AB_AI].base); DrawString(t);
+            TextSize(bp); TextFont(gFontText);
+            MoveTo((short)((cr.left + cr.right) / 2 - StringWidth("\pCredits") / 2), g.it[AB_CREDITS].base); DrawString("\pCredits");
+            MoveTo((short)((okr.left + okr.right) / 2 - StringWidth("\pOK") / 2), g.it[AB_OK].base); DrawString("\pOK");
             SetPort(win);
             CopyBits((BitMap *)*pm, &win->portBits, &all, &all, srcCopy, NULL);
             UnlockPixels(pm);
@@ -3283,8 +3308,8 @@ static void DoAbout10(void)
             if (ev.what != mouseDown) continue;
             if (FindWindow(ev.where, &ww) == inDrag || ww != win) { if (ww == win) DragWindow(win, ev.where, &qd.screenBits.bounds); continue; }
             SetPort(win); pt = ev.where; GlobalToLocal(&pt);
-            if (pt.v < MC_TITLE10_H && pt.h < 24) { done = 1; break; }
-            if (pt.v < MC_TITLE10_H) { DragWindow(win, ev.where, &qd.screenBits.bounds); continue; }
+            if (pt.v < mc_ui_title_h() && pt.h < 24) { done = 1; break; }
+            if (pt.v < mc_ui_title_h()) { DragWindow(win, ev.where, &qd.screenBits.bounds); continue; }
             if (PtInRect(pt, &okr)) { done = 1; break; }
             if (PtInRect(pt, &cr)) { credits = 1; done = 1; break; }
             if (PtInRect(pt, &l1)) OpenURL("https://github.com/smithwicks-red");
@@ -3748,7 +3773,7 @@ static OSErr DumpScene(int n)
 static OSErr DumpScene10(int n)
 {
     OSErr err = DumpScene(n);
-    mc_ui_layout(gSkin);
+    mc_ui_layout(gSkin ? gLayoutMode : 0);
     return err;
 }
 
@@ -3783,7 +3808,13 @@ static int SkinOpen(void)
     GDHandle gd = GetMainDevice();
 
     gAppRes = CurResFile();
-    mc_ui_layout(1);                            /* (1.0) 640x460 */
+    {   /* (F12) Large 760x540 on a main screen >= 1024x768, else Compact 640x460; Preferences can force either */
+        char why[200];
+        gLayoutMode = mo_layout_pick(gOpts.winsize, scr.right - scr.left, scr.bottom - scr.top, why, (long)sizeof why);
+        mc_ui_layout(gLayoutMode);
+        strcat(why, "\n");
+        LogOnly(why);
+    }
     if (gd != NULL) depth = (**(**gd).gdPMap).pixelSize;
     if (!DepthOK())
     {
@@ -3793,7 +3824,7 @@ static int SkinOpen(void)
     }
     if (!MakeGWorld())
     {
-        Say("Window: the 0.5u dialog (no memory for the 640x460 GWorld).\n");
+        Say("Window: the 0.5u dialog (no memory for the window GWorld).\n");
         return 0;
     }
     SkinFonts();
@@ -3820,8 +3851,8 @@ static int SkinOpen(void)
 
     /* the search field: one TextEdit record whose port is the GWorld */
     PortGW();
-    TextFont(gFontText);             /* (F11) the search field: MC Garamond Text 12 */
-    TextSize(12);
+    TextFont(gFontText);             /* (F12) the search field: MC Garamond Text, Compact 12 / Large 14 */
+    TextSize((short)mc_ui_body_pt());
     TextFace(0);
     FieldRect(&view);
     dest = view;

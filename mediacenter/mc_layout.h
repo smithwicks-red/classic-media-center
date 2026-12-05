@@ -176,7 +176,19 @@ typedef struct
 #define MC_PST_IMAGE    2  /* the image (poster_xrgb or the shell's blit) */
 
 /* (1.0) layout selection (see MC_WIN10_W) and the current window size */
-void mc_ui_layout(int v10);
+#define MC_LAYOUT_LEGACY  0
+#define MC_LAYOUT_COMPACT 1   /* (F11b) 640x460, 12 pt body */
+#define MC_LAYOUT_LARGE   2   /* (F12) 760x540, 14 pt body, 18 pt headings, 20 pt title */
+#define MC_WIN_L_W 760
+#define MC_WIN_L_H 540
+void mc_ui_layout(int mode);         /* 0 legacy, 1 compact (any other non-zero than 2), 2 large */
+int  mc_ui_layout_mode(void);
+int  mc_ui_body_pt(void);            /* 12 (legacy, Compact) / 14 (Large) */
+int  mc_ui_head_pt(void);            /* 16 / 18 */
+int  mc_ui_title_pt(void);           /* 16 / 20 */
+int  mc_ui_mono_pt(void);            /* LCD Monaco: 12 / 14 */
+int  mc_ui_mono_w(void);             /* its advance in px: 7 / 8 */
+int  mc_ui_desc_cols(void);          /* details description: characters per line */
 int  mc_ui_layout_v10(void);
 int  mc_ui_win_w(void);
 int  mc_ui_win_h(void);

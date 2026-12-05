@@ -21,7 +21,8 @@ FONTS = {
     "SERIF": (f"{DJ}/DejaVuSerifCondensed.ttf", 1.0, 0.92),
     # (1.0) MC_F_MONO: Monaco 12 stand-in
     "MONO": (f"{DJ}/DejaVuSansMono.ttf", 1.0, 0.86),
-    "MONO10": (f"{DJ}/DejaVuSansMono.ttf", 1.0, 1.1628),   # (F11b) Monaco 12 = 7 px/char (DejaVu mono is 0.602 em)
+    "MONO10": (f"{DJ}/DejaVuSansMono.ttf", 1.0, 0.969),   # (F12) Monaco 12 = 7 px/char: DejaVu Sans Mono is 0.602 em, so 11.63 px (F11b had 1.1628 = 8.4 px/char, wrong)
+    "MONO14": (f"{DJ}/DejaVuSansMono.ttf", 1.0, 0.949),   # (F12) Monaco 14 = 8 px/char: 13.29 px
     # (F11) 1.0 scenes: the Mac sizes are the pixel em (72 dpi), so scale 1.0
     "G10": (os.environ.get("MC_FONT_TTF", os.path.join(HERE, "..", "..", "font", "MCGaramond-Regular.ttf")), 1.00, 1.00),
     "TX": (os.environ.get("MC_FONT_TEXT_TTF", os.path.join(HERE, "..", "..", "font", "MCGaramondText-Regular.ttf")), 1.00, 1.00),
@@ -35,14 +36,14 @@ def font(key, px):
         _cache[k] = ImageFont.truetype(path, max(6, round(px * ss)))
     return _cache[k], xs
 
-def role_font(role, serif):
-    if W == 640:   # (F11) 1.0: EB Garamond throughout, only the LCD (Monaco) and the "!" keep other faces
+def role_font(role, serif, size=12):
+    if W != 480:   # (F11) 1.0: EB Garamond throughout, only the LCD (Monaco) and the "!" keep other faces
         if role in (0, 1):
             return "G10"
         if role in (2, 3, 4, 5, 10):
             return "TX"
     if role == 11:
-        return "MONO10" if W == 640 else "MONO"
+        return ("MONO14" if size >= 14 else "MONO10") if W != 480 else "MONO"
     if role == 10:
         return "UI"   # MC_F_BTN: Charcoal stand-in
     if role in (0, 1, 7):
@@ -71,7 +72,7 @@ def fit(text, f, xs, width, mode):
 def draw_run(img, r, serif):
     role, size, align, trunc, cr, cg, cb, emb, l, t, rr, b, base, hx = r
     text = bytes.fromhex(hx).decode("mac_roman")
-    key = role_font(role, serif)
+    key = role_font(role, serif, size)
     f, xs = font(key, size)
     width = rr - l
     text = fit(text, f, xs, width, trunc)
@@ -107,7 +108,8 @@ def load(rawdir, name):
     global W, H
     raw = open(os.path.join(rawdir, name + ".xrgb"), "rb").read()
     # (1.0) 640x460 scenes beside the 480x360 ones
-    W, H = (640, 460) if len(raw) == 640 * 460 * 4 else (480, 360)
+    dim = os.path.join(rawdir, name + ".dim")
+    W, H = tuple(int(v) for v in open(dim).read().split()) if os.path.exists(dim) else ((640, 460) if len(raw) == 640 * 460 * 4 else (480, 360))
     assert len(raw) == W * H * 4
     # big-endian xRGB -> RGB: drop byte 0 of every pixel
     rgb = bytes(b for i, b in enumerate(raw) if i % 4)
