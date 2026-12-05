@@ -31,7 +31,14 @@ for n in sorted(os.listdir(rawdir)):
         text = bytes.fromhex(p[13]).decode("mac_roman")
         nruns += 1; checks += 1
         if size < 12: fail("%s: %r is %d pt (< 12)" % (n, text, size))
-        if role in (11, 5, 6):  # Monaco LCD text, "!" glyph
+        if role == 11:   # (F11b) Monaco 12 = 7 px/char: the run text must keep its tail (< 127 chars, no buffer cut)
+            # and, once middle/end truncated to the box, fit it
+            if len(text) >= 127: fail("%s: LCD run %r hit the 127-char run buffer" % (n, text[:20]))
+            keep = max(0, (r - l) // 7)
+            if len(text) > keep and trunc != 1 and t < 374 and t > 340 and l >= 500: fail("%s: rate %r too wide" % (n, text))
+            if len(text) > keep and t >= 374 and trunc != 1: fail("%s: LCD hint %r must truncate in the middle" % (n, text[:20]))
+            continue
+        if role in (5, 6):  # "!" glyph
             continue
         path = CD if role in (0, 1) else TX
         w = fnt(path, size).getlength(text)

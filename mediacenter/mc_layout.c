@@ -708,8 +708,18 @@ static void grey(int en, int *v) { *v = en ? 20 : 150; }
 #define INK 30, 30, 28
 #define DIM 85, 85, 79
 #define DIS 140, 140, 136
+/* (F11b) McRun.text holds 127 chars: a longer LCD line is cut in the MIDDLE here (head 60 + ellipsis + tail 60),
+   so the tail survives and the shell's measured middle truncation (Monaco 12) does the rest */
+static const char *mid_cut(const char *t, char *buf)
+{
+    size_t n = strlen(t);
+    if (n < 120) return t;
+    memcpy(buf, t, 60); buf[60] = (char)0xC9; memcpy(buf + 61, t + n - 60, 60); buf[121] = 0;
+    return buf;
+}
 static int runs10(const McUi *ui, Runs *R)
-{   /* (F11) every text run is >= 12 pt: UI roles are MC Garamond Text 12 (Mac: FOND 280), headings MC Garamond */
+{
+    char cutA[130], cutB[130];   /* (F11) every text run is >= 12 pt: UI roles are MC Garamond Text 12 (Mac: FOND 280), headings MC Garamond */
     int  w, v, i, en, tl;
     McRect r, o;
     const McRect *k;
@@ -805,11 +815,11 @@ static int runs10(const McUi *ui, Runs *R)
     tl = ui->glyph != MC_GLYPH_NONE ? 46 : 32;
     if (ui->glyph == MC_GLYPH_WARN || ui->glyph == MC_GLYPH_ERROR)
         run(R, "!", 24, 353, 40, 369, 365, MC_F_LCDB, 12, MC_AL_CENTER, 255, 255, 255, 0);
-    run(R, ui->lcd_head, tl, 352, ui->lcd_right[0] ? 504 : 608, 370, 366, MC_F_MONO, 12,
+    run(R, mid_cut(ui->lcd_head, cutA), tl, 352, ui->lcd_right[0] ? 504 : 608, 370, 366, MC_F_MONO, 12,
         MC_AL_LEFT, 36, 54, 26, 0);
     run(R, ui->lcd_right, 504, 352, 608, 370, 366, MC_F_MONO, 12, MC_AL_RIGHT, 36, 54, 26, 0);
     {
-        const char *h = ui->lcd_hint[0] ? ui->lcd_hint : ui->lcd_detail;
+        const char *h = mid_cut(ui->lcd_hint[0] ? ui->lcd_hint : ui->lcd_detail, cutB);
         if (ui->progress >= 0)
             run(R, h, 32, 387, 608, 402, 399, MC_F_MONO, 12, MC_AL_LEFT, 62, 94, 42, 0);
         else

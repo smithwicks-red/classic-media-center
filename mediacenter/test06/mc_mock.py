@@ -21,6 +21,7 @@ FONTS = {
     "SERIF": (f"{DJ}/DejaVuSerifCondensed.ttf", 1.0, 0.92),
     # (1.0) MC_F_MONO: Monaco 12 stand-in
     "MONO": (f"{DJ}/DejaVuSansMono.ttf", 1.0, 0.86),
+    "MONO10": (f"{DJ}/DejaVuSansMono.ttf", 1.0, 1.1628),   # (F11b) Monaco 12 = 7 px/char (DejaVu mono is 0.602 em)
     # (F11) 1.0 scenes: the Mac sizes are the pixel em (72 dpi), so scale 1.0
     "G10": (os.environ.get("MC_FONT_TTF", os.path.join(HERE, "..", "..", "font", "MCGaramond-Regular.ttf")), 1.00, 1.00),
     "TX": (os.environ.get("MC_FONT_TEXT_TTF", os.path.join(HERE, "..", "..", "font", "MCGaramondText-Regular.ttf")), 1.00, 1.00),
@@ -41,7 +42,7 @@ def role_font(role, serif):
         if role in (2, 3, 4, 5, 10):
             return "TX"
     if role == 11:
-        return "MONO"
+        return "MONO10" if W == 640 else "MONO"
     if role == 10:
         return "UI"   # MC_F_BTN: Charcoal stand-in
     if role in (0, 1, 7):
