@@ -1,3 +1,7 @@
+/* Copyright (c) 2026 Smithwicks (https://github.com/smithwicks-red)
+   Part of Classic Media Center: https://github.com/smithwicks-red/classic-media-center
+   SPDX-License-Identifier: MIT -- see the LICENSE file in the repository.
+   Keep this notice in all copies or substantial portions of this file. */
 /*
     mc_proxy.c -- see mc_proxy.h. Strict C89: no // comments, no long
     long, declarations at block top. Only <string.h> and <stdio.h>

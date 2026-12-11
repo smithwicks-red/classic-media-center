@@ -1,3 +1,7 @@
+/* Copyright (c) 2026 Smithwicks (https://github.com/smithwicks-red)
+   Part of Classic Media Center: https://github.com/smithwicks-red/classic-media-center
+   SPDX-License-Identifier: MIT -- see the LICENSE file in the repository.
+   Keep this notice in all copies or substantial portions of this file. */
 /*
  * https_client.c -- see https_client.h. Strict C89: no // comments,
  * declarations at block top, no long long, no C99 library calls.

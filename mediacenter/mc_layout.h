@@ -1,3 +1,7 @@
+/* Copyright (c) 2026 Smithwicks (https://github.com/smithwicks-red)
+   Part of Classic Media Center: https://github.com/smithwicks-red/classic-media-center
+   SPDX-License-Identifier: MIT -- see the LICENSE file in the repository.
+   Keep this notice in all copies or substantial portions of this file. */
 /*
     mc_layout.h -- Classic Media Center 0.6 (U1b skin): the UI model, the widget
     table (fixed 480x360 window), hit-testing, list maths, and the text

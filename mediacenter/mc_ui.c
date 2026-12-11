@@ -1,3 +1,7 @@
+/* Copyright (c) 2026 Smithwicks (https://github.com/smithwicks-red)
+   Part of Classic Media Center: https://github.com/smithwicks-red/classic-media-center
+   SPDX-License-Identifier: MIT -- see the LICENSE file in the repository.
+   Keep this notice in all copies or substantial portions of this file. */
 /*
     mc_ui.c -- Classic Media Center 0.6: the portable controller of the
     skinned window. See mc_ui.h. C89, no Toolbox calls, no floating

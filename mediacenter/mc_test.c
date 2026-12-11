@@ -1,3 +1,7 @@
+/* Copyright (c) 2026 Smithwicks (https://github.com/smithwicks-red)
+   Part of Classic Media Center: https://github.com/smithwicks-red/classic-media-center
+   SPDX-License-Identifier: MIT -- see the LICENSE file in the repository.
+   Keep this notice in all copies or substantial portions of this file. */
 /* mc_test.c -- host tests for mc_core.c (gcc, C89). Run: ./run_tests.sh */
 #include <stdio.h>
 #include <stdlib.h>
