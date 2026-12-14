@@ -22,12 +22,86 @@ checks whether this Mac can play each one, and hands the film to QuickTime Playe
 
 It needs the H.264 decoder for QuickTime 6 from
 [smithwicks-red/h264-classic](https://github.com/smithwicks-red/h264-classic):
-**H264 Classic 1.0** (H264 Decoder 1.0 + AVCDecLib) for Main/High profile; 17d also
+**H264 Classic 1.1** (recommended; 1.0 is the minimum) for Main/High profile; 17d also
 works. The older v15 decoder plays Baseline only, and Media Center tells you so.
 
-## Status: 0.8 Beta (1 December 2026)
+## Status: 0.9 Beta (December 2026)
+
+Downloads: `Classic Media Center 0.9 Beta G4.hqx` and `Classic Media Center 0.9 Beta G3.hqx`
+(BinHex; open with StuffIt Expander, then double-click the disk image it makes to mount it: it holds the
+application, a READ ME, an empty "H264 Decoder Log", "HOW TO USE THE LOG FILES" and the licences).
+
+### What is new since 0.8
+
+- **A new look, in two sizes.** A *Large* window (760x540, bigger type) and a *Compact*
+  window (640x460) are picked by your screen size. Preferences has a **window size**
+  pop-up to override the choice. Both use EB Garamond-style headings and bigger,
+  easier-to-read text.
+- **Details panel and posters.** Select a film and the panel shows its poster, title,
+  source, length and what Media Center expects of it on this Mac. Posters can be turned
+  **off or on** in Preferences (off saves memory and network traffic on slow Macs).
+- **Durations** in the list (Internet Archive films say how long they run).
+- **About, Credits, Help and Preferences** windows in the same style, with new icons.
+- **Retuned G3 verdicts** ("may stutter" / "too heavy"). The retuned numbers were checked
+  on a **300 MHz iBook G3**: a 640x360 film played at about **7 frames per second**, where
+  the new table predicted **7.7**.
+- Both builds share the new look. (The planned split, a different look for G3 and G4,
+  comes in 1.0.)
 
 ### Which build do I want?
+
+| Your Mac | Download | Why |
+|---|---|---|
+| G4 (AltiVec): Power Mac G4, PowerBook G4, iBook G4, eMac, Mac mini G4 | **Classic Media Center 0.9 Beta G4** | Plays 640x480 smoothly |
+| G3: PowerBook G3, iBook G3, iMac G3, Blue & White G3 | **Classic Media Center 0.9 Beta G3** | Picks lighter files first and can switch the screen to Thousands of colours while a film plays |
+
+Both builds use the new look and run on either kind of Mac.
+
+### Requirements
+
+- Mac OS 9.x (tested on 9.1 and 9.2.2) and QuickTime 6.0.3.
+- **H264 Classic 1.1** recommended (1.0 is the minimum):
+  [smithwicks-red/h264-classic](https://github.com/smithwicks-red/h264-classic).
+- Memory partition for Media Center (both builds): minimum **9216K**, preferred **10240K**.
+- A screen of 800x600 or larger. On a G3, give **QuickTime Player extra memory** (Get Info
+  on QuickTime Player, Memory).
+
+### Known issue: freezes when video plays with AAC sound
+
+Reported on real hardware: some Macs freeze when a film plays with **AAC sound** together
+with its video. On our PowerBook G3 (Pismo, Mac OS 9.1) the whole machine locks up (white
+or frozen screen; even the programmer's switch does nothing). Testing narrowed it down:
+
+- H.264 video with no sound: plays fine. AAC sound on its own: plays fine.
+- H.264 video **with** AAC sound: hangs. MPEG-4 video (Apple's own decoder) with AAC
+  sound: **also hangs**.
+
+So it is not RAM, heat or the H.264 decoder itself (an earlier note here guessed RAM or
+heat; testing ruled both out). Our working theory is that QuickTime's AAC sound
+decoding, which runs at interrupt time, stalls when the processor is fully busy decoding
+video. We are also checking whether QuickTime Player freezes seen on an iBook G3 and a
+Mac mini G4 (both films had AAC sound) are the same problem.
+
+This is being investigated for a future release; the fixes under consideration include
+converting AAC to plain PCM sound before playback and a dedicated AAC decoder.
+
+**If it happens to you, please report it in this repository's Issues**: which Mac, Mac OS
+and QuickTime versions, RAM and QuickTime Player's memory size, colour depth, which film
+(and whether it has sound), and the log files if you have them. Logs can contain your IP
+address inside YouTube links: remove it before posting.
+
+> **Testers wanted.** Please try 0.9 Beta on any G3 or G4 and report what happens, good
+> or bad: which Mac, how much RAM, Thousands or Millions, which film, and the two log files
+> ("Media Center Log" and "H264 Decoder Log", described in the READ ME in the download).
+> Reports go to this repository's Issues.
+
+Build notes: `mediacenter/BUILD_NOTES_10.md`.
+
+## History
+
+### 0.8 Beta (1 December 2026)
+
+#### Which build did 0.8 have?
 
 | Your Mac | Download | Why |
 |---|---|---|
@@ -73,31 +147,6 @@ choice worked. The G3 "may stutter"/"too heavy" numbers are still the 0.6.1 firs
 > (see "HOW TO USE THE LOG FILES" in the download). Reports go to this repository's Issues.
 
 Build notes: `mediacenter/BUILD_NOTES_08.md` (0.7: `BUILD_NOTES_07A.md` to `07E.md`).
-
-### Known issue: freezes when video plays with AAC sound
-
-Reported on real hardware: some Macs freeze when a film plays with **AAC sound** together
-with its video. On our PowerBook G3 (Pismo, Mac OS 9.1) the whole machine locks up (white
-or frozen screen; even the programmer's switch does nothing). Testing narrowed it down:
-
-- H.264 video with no sound: plays fine. AAC sound on its own: plays fine.
-- H.264 video **with** AAC sound: hangs. MPEG-4 video (Apple's own decoder) with AAC
-  sound: **also hangs**.
-
-So it is not RAM, heat or the H.264 decoder itself (an earlier note here guessed RAM or
-heat; testing ruled both out). Our working theory is that QuickTime's AAC sound
-decoding, which runs at interrupt time, stalls when the processor is fully busy decoding
-video. We are also checking whether QuickTime Player freezes seen on an iBook G3 and a
-Mac mini G4 (both films had AAC sound) are the same problem.
-
-This is being investigated for a future release; the fixes under consideration include
-converting AAC to plain PCM sound before playback and a dedicated AAC decoder.
-
-**If it happens to you, please report it in this repository's Issues**: which Mac, Mac OS
-and QuickTime versions, RAM and QuickTime Player's memory size, colour depth, which film
-(and whether it has sound), and the log files if you have them. Logs can contain your IP
-address inside YouTube links: remove it before posting.
-
 
 ### 0.6.1 (27 November 2026)
 
@@ -172,12 +221,12 @@ Known issues in 0.6.1:
 
 ## Requirements and settings
 
-- A PowerPC Mac with Mac OS 9.2.2, QuickTime 6.0.x, Open Transport.
+- A PowerPC Mac with Mac OS 9.x, QuickTime 6.0.3, Open Transport.
 - **640x480 plays smoothly on a G4** (AltiVec, through AVCDecLib). On a 500 MHz G3,
   320x240 plays at or near full rate and 640x480 at about 9-12 frames per second; use the
   G3 build, which prefers lighter files and Thousands of colours.
 - **Memory (important):**
-  - Media Center: Get Info > Memory, Preferred **9216 K**, Minimum **8192 K**
+  - Media Center: Get Info > Memory, Preferred **10240 K**, Minimum **9216 K** (0.9 Beta; 0.8 used 9216 K / 8192 K)
     (it holds up to 4 MB of the film in RAM before handing it to QuickTime).
   - QuickTime Player: Preferred about **32768 K** for 640x480 films. Its standard
     partition runs out and can freeze the whole Mac.

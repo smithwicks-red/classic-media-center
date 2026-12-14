@@ -677,7 +677,8 @@ void mcu_show_results(McCtl *c, const McSearch *s, const char *terms,
         if (s->prov != MCP_ID_ARCHIVE && s->prov != MCP_ID_COLLECTIONS)
         {
             cpy(ui->rows[i].who, s->hits[i].author, sizeof ui->rows[i].who);
-            mcu_fmt_len(s->hits[i].dur_s, ui->rows[i].size);
+            if (s->prov == MCP_ID_NASA) mc_dur_or_dash(s->hits[i].dur_s, ui->rows[i].size);   /* (F10 R10#16) "-" until the metadata says */
+            else mcu_fmt_len(s->hits[i].dur_s, ui->rows[i].size);
             if (ui->rows[i].who[0] || ui->rows[i].size[0]) ui->cols = 1;
         }
     }

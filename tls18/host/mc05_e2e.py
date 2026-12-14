@@ -226,23 +226,36 @@ def start_stream(env=None, extra=()):
     # reference movie). Start the app again (max 3 times; counted and
     # printed) ONLY when the app log shows that 502. (F1) Any other missing
     # reference movie (a real fallback, e.g. a -3 misfire) fails at once.
+    a = launch(['httpsonly'] + list(extra), env, 'start_stream')
+    path, url = a.dref()
+    if path is not None and url is not None:
+        return a, path, url
+    ok(False, 'start_stream: no reference movie and no upstream 502 in the app log (not the flake): %s'
+       % ((a.lines[-1][1] if a.lines else 'no output')[:120]))
+    a.finish(30)
+    print('mc05 e2e: %d passed, %d failed (%d flake restarts) -- stopped: real fallback' % (PASS, FAIL, RETRIES[0]))
+    sys.exit(1)
+
+
+def launch(args, env=None, what='launch'):
+    # (H11) the 502 guard, shared by start_stream, K4 and the S/T/M starve
+    # tests: start the app; if no OPEN_REF shows up AND the app log has the
+    # upstream 502 / "pre-buffering failed" pattern, restart it (max 3 tries
+    # in all, each counted in RETRIES). Anything else is returned as is, so
+    # the caller's own assertions fail on it.
     for attempt in range(3):
-        a = App(['httpsonly'] + list(extra), env)
-        path, url = a.dref()
-        if path is not None and url is not None:
-            return a, path, url
-        sig = [l for _, l in list(a.lines) if re.search(r'\b502\b', l)]
-        if not sig:
-            ok(False, 'start_stream: no reference movie and no upstream 502 in the app log (not the flake): %s'
-               % ((a.lines[-1][1] if a.lines else 'no output')[:120]))
-            a.finish(30)
-            print('mc05 e2e: %d passed, %d failed (%d flake restarts) -- stopped: real fallback' % (PASS, FAIL, RETRIES[0]))
-            sys.exit(1)
+        a = App(list(args), env)
+        m, _ = a.wait_for(r'^OPEN_REF (.*) \d+$', 60)
+        if m:
+            return a
+        sig = [l for _, l in list(a.lines) if re.search(r'\b502\b|pre-buffering failed', l)]
+        if not sig or attempt == 2:
+            return a
         RETRIES[0] += 1
-        print('NOTE start_stream: no reference movie (attempt %d, restart #%d): upstream 502 flake (%s), starting again'
-              % (attempt + 1, RETRIES[0], sig[0][:100]))
+        print('NOTE %s: no reference movie (attempt %d, restart #%d): upstream 502 flake (%s), starting again'
+              % (what, attempt + 1, RETRIES[0], sig[0][:100]))
         a.finish(30)
-    return a, path, url
+    return a
 
 
 def main():
@@ -459,7 +472,7 @@ def tests():
     a = App(['httpsonly'], {'HOST_TEST_CA': os.path.join(W, 'other.der')})
     rc = a.finish(60)
     ok(not a.has('RESULT rc=0') and not a.has('SERVE_LOOP'), 'K3 untrusted certificate without "insecure": refused, no streaming')
-    a = App(['httpsonly', 'insecure'], {'HOST_TEST_CA': os.path.join(W, 'other.der')})
+    a = launch(['httpsonly', 'insecure'], {'HOST_TEST_CA': os.path.join(W, 'other.der')}, 'K4')
     path, url = a.dref()
     ok(url is not None and good(qt_get(url)), 'K4 "insecure": moov AND the proxy upstream skip the certificate check')
     a.cmd('quit')
@@ -510,7 +523,7 @@ def starve_tests():
             ('S', 'httpsonly', SRC, {'MC_STARVE_SECS': '6'}, 20619 + 524288, 20619),
             ('T', 'httpsonly', SRC, {'MC_STARVE_SECS': '4', 'MC_PREBUF_TEST': '100000'}, 20619 + 100000, 20619),
             ('M', 'bigmoov', BIGMOOV, {'MC_STARVE_SECS': '10'}, 1750144 + 524288, 1750144)):
-        a = App([item], env)
+        a = launch([item], env, tag + ' test')
         m, t_ref = a.wait_for(r'^OPEN_REF (.*) \d+$', 60)
         url = None
         if m:

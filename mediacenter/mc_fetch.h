@@ -85,6 +85,10 @@ typedef struct McfEnv
     const char *user_agent;
     int    insecure;          /* "Skip certificate checks (unsafe)"   */
     int    force_download;    /* "Download first"                     */
+    unsigned long timeout_ticks;  /* (F10 R10#4) per-stage network timeout; 0 = 30 s */
+    int    dl_set;            /* (F10 R10#5) 1 = download into dl_vref/dl_dir  */
+    short  dl_vref;
+    long   dl_dir;
     short  app_vref;          /* folder holding MCF_DL_FOLDER          */
     long   app_dir;
     unsigned long spare_kb;   /* 0 = MCF_SPARE_KB                      */

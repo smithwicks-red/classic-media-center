@@ -11,10 +11,13 @@
 cd "$(dirname "$0")/.."
 BASE=${1:-../../../base/b24-mediacenter-0.5u/mediacenter/MediaCenter.c}
 gcc -m32 -std=c89 -fsyntax-only -DMC_VARIANT_G3=${MC_VARIANT_G3:-0} -Wall -Wextra -Wno-unused-parameter -Wno-multichar -Wno-unknown-pragmas \
-  -Wno-sign-compare -Wno-missing-field-initializers \
+  -Wno-sign-compare -Wno-missing-field-initializers -Wno-pointer-sign \
   -include host/host_prefix.h -Ihost/machdr -include host/macstub06/mc06_syntax.h \
   -Ihost/macstub06 -Ihost/macstub05 -I. -Imactls/os9 -Imactls/bearssl/inc -I../mediacenter -I../proxy/src \
-  ../mediacenter/MediaCenter.c 2>&1 | grep -E "error|warning" > /tmp/mc06_syntax.txt
+  ../mediacenter/MediaCenter.c 2>&1 | grep -E "error|warning" | grep -v "unknown escape sequence: '.p'" > /tmp/mc06_syntax.txt
+# (F10 R10#1) "\p" is a CodeWarrior extension (filtered above). An implicit declaration of a PROJECT
+# function (mc_*, mcu_*, ...) is a build failure whatever line it is on: that is how a call to a static
+# function of another file (mc_copy) slipped through the 1.0 syntax step.
 python3 -I - "$BASE" ../mediacenter/MediaCenter.c /tmp/mc06_syntax.txt <<'PY'
 import difflib, re, sys
 old = open(sys.argv[1], encoding="latin-1").read().splitlines()
@@ -24,7 +27,10 @@ for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=Fals
     if tag != "equal":
         changed.update(range(j1 + 1, j2 + 1))
 errs = newwarn = oldwarn = 0
+PROJ = re.compile(r"implicit declaration of function '(mc|mcu|mcp|mcf|mpo|mcs|mcd|mdm|mo|mcv|mpt|mcpt)_\w*'")
 for line in open(sys.argv[3]):
+    if PROJ.search(line):
+        errs += 1; print("  PROJECT IMPLICIT DECLARATION: " + line.strip()); continue
     m = re.match(r".*?([A-Za-z0-9_]+\.[ch]):(\d+):\d+: (error|warning)", line)
     if not m: continue
     if m.group(3) == "error":

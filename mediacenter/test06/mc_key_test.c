@@ -172,7 +172,7 @@ int main(void)
     row.note = MC_NOTE_HEAVY;
     EXPECT("heavy never overrides will-not-play (mark)", strcmp(mc_ui_row_mark(&row), "will not play"), 0);
     row.dot = MC_DOT_OK; strcpy(row.mark, "PLAYS NOW");
-    EXPECT("heavy note: orange dot", mc_ui_row_dot(&row), MC_DOT_WARN);
+    EXPECT("heavy note: (1.0) red dot", mc_ui_row_dot(&row), MC_DOT_HEAVY);
     EXPECT("heavy note: mark", strcmp(mc_ui_row_mark(&row), "too heavy"), 0);
     EXPECT("heavy mark <= 11 chars (64 px column)", strlen(mc_ui_row_mark(&row)) <= 11, 1);
 

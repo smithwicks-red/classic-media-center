@@ -345,4 +345,8 @@ const char *mc_yt_hit_views(int i);
    (0.7c) The 255-char gap above is closed by McJson.lsink.
    ================================================================== */
 
+/* (1.0) PeerTube: thumbnailUrl / thumbnailPath of hit i of the last
+   search answer ("" = none); see mc_poster.h mpo_url_pt */
+const char *mcpt_thumb(int i);
+
 #endif

@@ -6,8 +6,8 @@
     mc_variant.h -- (0.8) the build variant of Classic Media Center.
 
     ONE source tree, TWO CodeWarrior targets in the one project:
-      "Media Center 0.8 G4"  MC_VARIANT_G3 = 0  (behaves exactly like 0.7b)
-      "Media Center 0.8 G3"  MC_VARIANT_G3 = 1
+      "Classic Media Center 0.9 G4"  MC_VARIANT_G3 = 0
+      "Classic Media Center 0.9 G3"  MC_VARIANT_G3 = 1
 
     Macros only (no prototypes, no types): safe to include first in any
     .c file, Mac-only or portable. NOT a CodeWarrior "prefix file": the
@@ -60,7 +60,7 @@
 #endif
 #endif
 
-#define MC_VERSION "0.8"
+#define MC_VERSION "0.9"
 
 #if MC_VARIANT_G3
 #define MC_VARIANT_NAME "G3"
@@ -68,7 +68,7 @@
 #define MC_VARIANT_NAME "G4"
 #endif
 
-/* "0.8 G3" / "0.8 G4" */
+/* "0.9 G3" / "0.9 G4" */
 #define MC_VERSION_FULL MC_VERSION " " MC_VARIANT_NAME
 
 #endif

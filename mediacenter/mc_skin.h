@@ -41,7 +41,8 @@ typedef struct
 #define MC_DOT_OK        2    /* "PLAYS NOW"      green               */
 #define MC_DOT_WARN      3    /* "may stutter"    orange              */
 #define MC_DOT_NO_GUESS  4    /* "may not play?"  hollow red          */
-#define MC_DOT_NO        5    /* "will not play"  red                 */
+#define MC_DOT_NO        5    /* "will not play"  (1.0) grey          */
+#define MC_DOT_HEAVY     6    /* (1.0) "too heavy" red                */
 
 /* LCD glyphs */
 #define MC_GLYPH_NONE   0
@@ -77,6 +78,17 @@ void mc_skin_progress(McCanvas *cv, const McRect *r, int permille);
 void mc_skin_checkbox(McCanvas *cv, const McRect *box, int checked,
                       int state);
 void mc_skin_dot(McCanvas *cv, int cx, int cy, int kind);
+/* (1.0) */
+void mc_skin_dot_halo(McCanvas *cv, int cx, int cy, int kind);
+void mc_skin_fill(McCanvas *cv, const McRect *r, int radius, int red, int green,
+                  int blue, int alpha);
+void mc_skin_frame_rect(McCanvas *cv, const McRect *r, int red, int green, int blue);
+void mc_skin_panel(McCanvas *cv, const McRect *r);
+void mc_skin_lcd10(McCanvas *cv, const McRect *r);
+void mc_skin_progress10(McCanvas *cv, const McRect *r, int permille);
+void mc_skin_motif(McCanvas *cv, const McRect *r, int screws);
+void mc_skin_blit32(McCanvas *cv, int x, int y, const unsigned char *px,
+                    int w, int h, long rowBytes);
 void mc_skin_caret(McCanvas *cv, int x, int t, int b);   /* host TE stand-in */
 void mc_skin_glyph(McCanvas *cv, const McRect *r, int glyph);
 

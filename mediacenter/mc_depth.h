@@ -102,6 +102,14 @@ McDepthAct mcd_front(McDepth *d, int cur, int has16, int front_is_player,
 
 /* 1 while the screen is held at Thousands: LCD hint */
 int mcd_active(const McDepth *d);
+/* (F10 R10#3) 1 while OUR film is out with QuickTime Player (downloaded or
+   streamed; set by PLAY, cleared by STOP/CLOSE/QUIT), whatever the preference */
+int mcd_playing(const McDepth *d);
+/* (F10 R10#6) the depth the film will actually play at: 16 when the
+   preference is on, the screen is deeper and the device has Thousands (the
+   switch will happen); else the current depth (16 if unknown / not deeper
+   than 16 -> that depth, 8 treated as 16 for the paint cost) */
+int mcd_play_depth(int enabled, int cur, int has16);
 #define MCD_HINT_TEXT "Thousands of colours while playing"
 
 /* ---- Depth Switch tool (tools/depthswitch/DepthSwitch.c) ---- */

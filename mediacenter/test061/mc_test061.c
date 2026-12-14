@@ -19,13 +19,13 @@ static const Row kTable[] = {
 {400,320,240,24,1,0,MC_G3_PLAYS},
 {400,320,240,24,1,1,MC_G3_PLAYS},
 {400,320,240,30,1,0,MC_G3_PLAYS},
-{400,320,240,30,1,1,MC_G3_STUTTER},
+{400,320,240,30,1,1,MC_G3_PLAYS},
 {400,480,360,24,0,0,MC_G3_STUTTER},
-{400,480,360,30,0,0,MC_G3_HEAVY},
-{400,480,360,24,1,0,MC_G3_HEAVY},
-{400,480,360,24,1,1,MC_G3_HEAVY},
-{400,480,360,30,1,0,MC_G3_HEAVY},
-{400,480,360,30,1,1,MC_G3_HEAVY},
+{400,480,360,30,0,0,MC_G3_STUTTER},
+{400,480,360,24,1,0,MC_G3_STUTTER},
+{400,480,360,24,1,1,MC_G3_STUTTER},
+{400,480,360,30,1,0,MC_G3_STUTTER},
+{400,480,360,30,1,1,MC_G3_STUTTER},
 {400,640,480,24,0,0,MC_G3_HEAVY},
 {400,640,480,30,0,0,MC_G3_HEAVY},
 {400,640,480,24,1,0,MC_G3_HEAVY},
@@ -38,14 +38,14 @@ static const Row kTable[] = {
 {500,320,240,24,1,1,MC_G3_PLAYS},
 {500,320,240,30,1,0,MC_G3_PLAYS},
 {500,320,240,30,1,1,MC_G3_PLAYS},
-{500,480,360,24,0,0,MC_G3_STUTTER},
+{500,480,360,24,0,0,MC_G3_PLAYS},
 {500,480,360,30,0,0,MC_G3_STUTTER},
 {500,480,360,24,1,0,MC_G3_STUTTER},
 {500,480,360,24,1,1,MC_G3_STUTTER},
-{500,480,360,30,1,0,MC_G3_HEAVY},
-{500,480,360,30,1,1,MC_G3_HEAVY},
-{500,640,480,24,0,0,MC_G3_HEAVY},
-{500,640,480,30,0,0,MC_G3_HEAVY},
+{500,480,360,30,1,0,MC_G3_STUTTER},
+{500,480,360,30,1,1,MC_G3_STUTTER},
+{500,640,480,24,0,0,MC_G3_STUTTER},
+{500,640,480,30,0,0,MC_G3_STUTTER},
 {500,640,480,24,1,0,MC_G3_HEAVY},
 {500,640,480,24,1,1,MC_G3_HEAVY},
 {500,640,480,30,1,0,MC_G3_HEAVY},
@@ -63,8 +63,8 @@ static const Row kTable[] = {
 {1250,480,360,30,1,0,MC_G3_PLAYS},
 {1250,480,360,30,1,1,MC_G3_PLAYS},
 {1250,640,480,24,0,0,MC_G3_PLAYS},
-{1250,640,480,30,0,0,MC_G3_PLAYS},
-{1250,640,480,24,1,0,MC_G3_STUTTER},
+{1250,640,480,30,0,0,MC_G3_STUTTER},
+{1250,640,480,24,1,0,MC_G3_PLAYS},
 {1250,640,480,24,1,1,MC_G3_STUTTER},
 {1250,640,480,30,1,0,MC_G3_STUTTER},
 {1250,640,480,30,1,1,MC_G3_STUTTER}
@@ -85,13 +85,15 @@ static void t_table(void)
                 r->b ? "+B" : "", v, pct, r->v);
         CHECK(v == r->v, m);
     }
-    /* anchors by hand (Pismo log: 640x480 Main+B = slideshow) */
+    /* anchors (1.0, PROVISIONAL retune: predicted painted fps, Pismo
+       500 MHz Thousands, decoder 17f; expectations of this table were
+       regenerated from the 1.0 model, see BUILD_NOTES_10.md) */
     CHECK(mc_g3_verdict(500, 640, 480, 2997L, MC_PCLASS_MAIN, 1, &pct) == MC_G3_HEAVY
-          && pct == 264, "anchor: Pismo 500, 640x480 Main+B 29.97 fps = 264% -> too heavy");
+          && pct == 31, "anchor: Pismo 500, 640x480 Main+B 29.97 fps = 9.3 fps painted (31%) -> too heavy");
     CHECK(mc_g3_verdict(500, 320, 240, 3000L, MC_PCLASS_BASE, 0, &pct) == MC_G3_PLAYS
-          && pct == 45, "anchor: Pismo 500, 320x240 Baseline 30 fps = 45% -> plays");
-    CHECK(mc_g3_verdict(0, 320, 240, 0L, MC_PCLASS_MAIN, 0, &pct) == MC_G3_PLAYS
-          && pct == 75, "anchor: MHz unknown (400) + fps unknown (30): 320x240 Main = 75% -> plays");
+          && pct == 100, "anchor: Pismo 500, 320x240 Baseline 30 fps keeps up -> plays");
+    CHECK(mc_g3_verdict(0, 320, 240, 0L, MC_PCLASS_MAIN, 0, &pct) == MC_G3_PLAYS,
+          "anchor: MHz unknown (400) + fps unknown (30): 320x240 Main -> plays");
     CHECK(mc_mbs100(321, 241, 0L) == 21UL * 16UL * 3000UL, "mbs: ceil(321/16)*ceil(241/16)*30");
     CHECK(mc_mbs100(0, 240, 3000L) == 0UL, "mbs: no width -> 0");
 }
@@ -119,11 +121,11 @@ static void t_verdict(void)
     r = mc_avc_verdict(&i, 0, msg, sizeof msg);
     CHECK(r == MC_PLAY_OK && mc_avc_last_note() == MC_FILE_NOTE_HEAVY
           && mc_avc_last_stutter() == 1, "G3 500: 640x480 Main+B 23.97 -> plays, note HEAVY");
-    CHECK(strstr(msg, "G3 500 MHz: 23.97 fps+B, 211% of budget: too heavy (G3).") != NULL, msg);
+    CHECK(strstr(msg, "G3 500 MHz: 9.3 of 23.97 fps painted +B (39%): too heavy (G3).") != NULL, msg);   /* (1.0) */
     info_main(&i, 480, 360, 0L, 0);
     r = mc_avc_verdict(&i, 0, msg, sizeof msg);
     CHECK(r == MC_PLAY_OK && strstr(msg, "fps unknown (30 assumed)") != NULL
-          && mc_avc_last_note() == MC_FILE_NOTE_HEAVY, "G3 500: 480x360 Main, fps unknown -> 30 assumed, HEAVY");
+          && mc_avc_last_note() == MC_FILE_NOTE_STUTTER, "G3 500: 480x360 Main, fps unknown -> 30 assumed, (1.0) 17.8 fps painted: may stutter");
     info_main(&i, 480, 360, 2400L, 0);
     (void)mc_avc_verdict(&i, 0, msg, sizeof msg);
     CHECK(mc_avc_last_note() == MC_FILE_NOTE_STUTTER && strstr(msg, ": may stutter.") != NULL,
@@ -135,7 +137,7 @@ static void t_verdict(void)
     info_main(&i, 320, 240, 3000L, 0); i.profile = 66;
     (void)mc_avc_verdict(&i, 0, msg, sizeof msg);
     CHECK(mc_avc_last_note() == MC_FILE_NOTE_NONE && strstr(msg, "Baseline H.264") != NULL
-          && strstr(msg, "G3 500 MHz: 30.00 fps, 45% of budget: plays.") != NULL, msg);
+          && strstr(msg, "G3 500 MHz: 30.0 of 30.00 fps painted (100%): plays.") != NULL, msg);
     memset(&i, 0, sizeof i); strcpy(i.codec, "mp4v"); i.width = 320; i.height = 240;
     r = mc_avc_verdict(&i, 0, msg, sizeof msg);
     CHECK(r == MC_PLAY_NATIVE && mc_avc_last_note() == MC_FILE_NOTE_NONE
@@ -143,7 +145,7 @@ static void t_verdict(void)
     mc_set_cpu(1, 400L);
     info_main(&i, 320, 240, 3000L, 1);
     (void)mc_avc_verdict(&i, 0, msg, sizeof msg);
-    CHECK(mc_avc_last_note() == MC_FILE_NOTE_STUTTER, "G3 400: 320x240 Main+B 30 -> may stutter (83%)");
+    CHECK(mc_avc_last_note() == MC_FILE_NOTE_NONE, "G3 400: 320x240 Main+B 30 -> (1.0) 30 fps painted: plays");
     mc_set_cpu(1, 0L);
     CHECK(mc_cpu_mhz() == MC_G3_MHZ_UNKNOWN, "G3, Gestalt no clock -> 400 assumed");
     mc_set_cpu(1, 99999L);

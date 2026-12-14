@@ -208,3 +208,12 @@ void mcd_log_line(unsigned long secs, int before, int after, int have_mode,
     if ((long)strlen(line) >= outMax) line[outMax > 0 ? outMax - 1 : 0] = 0;
     if (outMax > 0) strcpy(out, line);
 }
+
+int mcd_playing(const McDepth *d) { return d->playing != 0; }
+
+int mcd_play_depth(int enabled, int cur, int has16)
+{
+    if (cur <= 0) return MCD_DEPTH_TARGET;
+    if (enabled && has16 && cur > MCD_DEPTH_TARGET) return MCD_DEPTH_TARGET;
+    return cur;
+}
