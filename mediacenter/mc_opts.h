@@ -92,7 +92,7 @@ int  mo_smooth_active(const McOpts *o, int variant_g3, int cpu_g3);
 #define MCV_NOTE_G4_ON_G3  2   /* G4 build on a G3: one-time hint          */
 /* has_altivec: Gestalt 'ppcf' bit 4 (gestaltPowerPCHasVectorInstructions) */
 int  mcv_note(int variant_g3, int cpu_g3, int has_altivec);
-/* "1.0 G4" / "1.0 G3" / "1.0 G3 (G3 build on a G4)" */
+/* "0.9 G4" / "0.9 G3" / "0.9 G3 (G3 build on a G4)" */
 void mcv_banner(int variant_g3, int cpu_g3, int has_altivec, char *out, long outMax);
 /* the one-time hint (G4 build on a G3), a status/LCD line, not an alert */
 #define MCV_HINT_G4_ON_G3 "This is the G4 build; the G3 build plays better on this Mac."

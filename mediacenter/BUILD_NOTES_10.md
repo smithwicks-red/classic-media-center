@@ -1,6 +1,6 @@
 # Classic Media Center 1.0 -- build notes (D2, host only)
 
-Targets (set in the VM): "Classic Media Center 1.0 G4" (MC_VARIANT_G3 0) and "Classic Media Center 1.0 G3" (1). MC_VERSION "1.0".
+Targets (set in the VM): "Classic Media Center 0.9 G4" (MC_VARIANT_G3 0) and "Classic Media Center 0.9 G3" (1). MC_VERSION "0.9".
 
 ## CodeWarrior files
 New: `mc_poster.c` (both targets). Changed: MediaCenter.c (details panel, posters via GraphicsImporter, Preferences, metal About, Credits, Help, IC links, menus, 640x460 window at (80,80) on 800x600), mc_layout.c/.h (mc_ui_layout(1) = 640x460), mc_skin.c/.h (D1 dot colours, panel/motif/LCD10/blit), mc_core.c/.h (durations, details lines, PROVISIONAL G3 retune), mc_opts.c/.h (1.0 prefs lines), mc_prov_pt.c + mc_provider.h (mcpt_thumb), mc_demo.c/.h (scenes 14-17), mc_variant.h. Link QuickTimeLib (GraphicsImporter), InternetConfigLib (weak), NavigationLib (weak), as before InterfaceLib/QuickTimeLib.

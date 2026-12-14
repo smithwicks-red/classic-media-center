@@ -1128,7 +1128,7 @@ void mc_dlg_about_render(const McDlgGeom *g, McCanvas *cv, int no_art)
 
 static const char *const kCreditsP[] =
 {
-    "Classic Media Center 1.0 by smithwicks-red.",
+    "Classic Media Center 0.9 Beta by smithwicks-red.",
     "macTLS: TLS 1.2/1.3 for Mac OS 9, built on BearSSL (MIT licence).",
     "MC Garamond: EB Garamond, SIL Open Font License 1.1, renamed.",
     "H264 Classic / AVCDecLib: FFmpeg code under the LGPL 2.1 or later.",
@@ -1224,7 +1224,7 @@ int mc_dlg_runs(int kind, int mode, int g3, const char *win_choice, McRun *out, 
     else
     {
         i = &g.it[AB_TITLE]; drun(out, max, "Classic Media Center", i->l, i->t, i->r, i->b, i->base, MC_F_HEAD, g.title_pt, MC_AL_LEFT, 30);
-        i = &g.it[AB_VERSION]; drun(out, max, MC_VARIANT_G3 ? "version 1.0 \341 G3 build" : "version 1.0 \341 G4 build", i->l, i->t, i->r, i->b, i->base, MC_F_MONO, g.mono_pt, MC_AL_LEFT, 30);
+        i = &g.it[AB_VERSION]; drun(out, max, MC_VARIANT_G3 ? "version 0.9 Beta \341 G3 build" : "version 0.9 Beta \341 G4 build", i->l, i->t, i->r, i->b, i->base, MC_F_MONO, g.mono_pt, MC_AL_LEFT, 30);
         i = &g.it[AB_BY]; drun(out, max, "by smithwicks-red", i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_CENTER, 30);
         i = &g.it[AB_URL1]; drun(out, max, "github.com/smithwicks-red", i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_CENTER, 30);
         i = &g.it[AB_URL2]; drun(out, max, "smithwicks.freeshell.net", i->l, i->t, i->r, i->b, i->base, MC_F_UI, bp, MC_AL_CENTER, 30);
