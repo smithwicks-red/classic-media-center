@@ -28,7 +28,8 @@ works. The older v15 decoder plays Baseline only, and Media Center tells you so.
 ## Status: 0.9 Beta (December 2026)
 
 Downloads: `Classic Media Center 0.9 Beta G4.hqx` and `Classic Media Center 0.9 Beta G3.hqx`
-(BinHex; open with StuffIt Expander).
+(BinHex; open with StuffIt Expander, then double-click the disk image it makes to mount it: it holds the
+application, a READ ME, an empty "H264 Decoder Log", "HOW TO USE THE LOG FILES" and the licences).
 
 ### What is new since 0.8
 
