@@ -1,3 +1,7 @@
+/* Copyright (c) 2026 Smithwicks (https://github.com/smithwicks-red)
+   Part of Classic Media Center: https://github.com/smithwicks-red/classic-media-center
+   SPDX-License-Identifier: MIT -- see the LICENSE file in the repository.
+   Keep this notice in all copies or substantial portions of this file. */
 /* mc_test04.c -- (0.4) host tests for the decoder level, the SPS reader
    and the Main/High gate in mc_core.c (gcc, C89, ASan+UBSan).
    Fixtures: fixtures/avc/NAME.moov = the 'moov' of tiny libx264 clips (real
