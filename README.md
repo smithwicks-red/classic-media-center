@@ -68,15 +68,36 @@ display; the G4 build on a G3 shows a one-time hint pointing at the G3 build.
 in a Mac OS 9.2.2 VM; on a PowerBook G3 (Pismo) the screen switching and smooth-first
 choice worked. The G3 "may stutter"/"too heavy" numbers are still the 0.6.1 first guesses.
 
-> **G3 testers wanted.** Our only test G3, a PowerBook G3 (Pismo), has been locking up
-> during long video playback: with this app and without it, and even with QuickTime's own
-> MPEG-4 decoder. We believe that machine is at fault (RAM or heat), but we cannot be sure
-> without other G3s. If you have a G3, please try the G3 build and report what happens,
-> good or bad: which Mac, how much RAM, Thousands or Millions, which film, and the two log
-> files (see "HOW TO USE THE LOG FILES" in the download). Reports go to this repository's
-> Issues.
+> **G3 testers wanted.** Please try the G3 build on any G3 and report what happens, good
+> or bad: which Mac, how much RAM, Thousands or Millions, which film, and the two log files
+> (see "HOW TO USE THE LOG FILES" in the download). Reports go to this repository's Issues.
 
 Build notes: `mediacenter/BUILD_NOTES_08.md` (0.7: `BUILD_NOTES_07A.md` to `07E.md`).
+
+### Known issue: freezes when video plays with AAC sound
+
+Reported on real hardware: some Macs freeze when a film plays with **AAC sound** together
+with its video. On our PowerBook G3 (Pismo, Mac OS 9.1) the whole machine locks up (white
+or frozen screen; even the programmer's switch does nothing). Testing narrowed it down:
+
+- H.264 video with no sound: plays fine. AAC sound on its own: plays fine.
+- H.264 video **with** AAC sound: hangs. MPEG-4 video (Apple's own decoder) with AAC
+  sound: **also hangs**.
+
+So it is not RAM, heat or the H.264 decoder itself (an earlier note here guessed RAM or
+heat; testing ruled both out). Our working theory is that QuickTime's AAC sound
+decoding, which runs at interrupt time, stalls when the processor is fully busy decoding
+video. We are also checking whether QuickTime Player freezes seen on an iBook G3 and a
+Mac mini G4 (both films had AAC sound) are the same problem.
+
+This is being investigated for a future release; the fixes under consideration include
+converting AAC to plain PCM sound before playback and a dedicated AAC decoder.
+
+**If it happens to you, please report it in this repository's Issues**: which Mac, Mac OS
+and QuickTime versions, RAM and QuickTime Player's memory size, colour depth, which film
+(and whether it has sound), and the log files if you have them. Logs can contain your IP
+address inside YouTube links: remove it before posting.
+
 
 ### 0.6.1 (27 November 2026)
 
