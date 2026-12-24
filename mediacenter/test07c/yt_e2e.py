@@ -260,15 +260,15 @@ def main():
     srv = start_server()
     S = 'source youtube'
     cfg = os.path.join(W, 'Media Center YouTube')
-    open(cfg, 'w').write('# test\napi_base=https://localhost:%d\nmedia_host_suffix=localhost\nretry_secs=1\n' % B)
+    open(cfg, 'w').write('# test\napi_base=https://localhost:%d\nmedia_host_suffix=localhost\nretry_secs=1\nfallback_client_name=\n' % B)   # (0.9.1) second client: test091
     cfg2 = os.path.join(W, 'yt2.txt')
-    open(cfg2, 'w').write('api_base=https://localhost:%d\rmedia_host_suffix=localhost\r'
+    open(cfg2, 'w').write('api_base=https://localhost:%d\rmedia_host_suffix=localhost\rfallback_client_name=\r'
                           'player_client_version=99.0.1\r'
                           'player_user_agent=com.google.android.youtube/99.0.1 (Linux; U; Android 11) gzip\r' % B)
     YT = {'MC_YT_CONFIG': cfg, 'MC_DECODER_LEVEL': '1'}
     try:
         o, rc, san = run(['popeye cartoon', S, 'list'], YT)
-        ok(rc == 0 and has(o, r'^HOOK query=popeye cartoon \+list \+source youtube$') and has(o, r'^YTCONFIG 3 keys$'),
+        ok(rc == 0 and has(o, r'^HOOK query=popeye cartoon \+list \+source youtube$') and has(o, r'^YTCONFIG 4 keys$'),
            'Y1 hook selects provider "youtube"; config file read')
         ok(has(o, r'^POST https://localhost:%d/youtubei/v1/search\?prettyPrint=false \(\d+ bytes\)$' % B)
            and has(o, r'^POST https://localhost:%d/youtubei/v1/player\?prettyPrint=false \(\d+ bytes\)$' % B)
@@ -313,7 +313,7 @@ def main():
         ok(has(o, r"^RESULT rc=-1 .*msg=YouTube refused this video: Sign in to confirm you're not a bot$") and not san,
            'Y6 LOGIN_REQUIRED -> short LCD text, no dialog')
         o, rc, san = run(['sabr test', S, 'list'], YT)
-        ok(has(o, r'^RESULT rc=-1 .*msg=YouTube refused this video: only SABR streams, no direct file\.$') and not san,
+        ok(has(o, r'^RESULT rc=-1 .*msg=YouTube gave no direct link for this video\. Try again later\.$') and not san,
            'Y7 SABR-only answer (IOS fixture) -> short LCD text')
 
         del LOG[:]
@@ -325,7 +325,7 @@ def main():
 
         STATE['pver'] = '99.0.1'
         o, rc, san = run(['popeye cartoon', S, 'list'], dict(YT, MC_YT_CONFIG=cfg2))
-        ok(has(o, r'^YTCONFIG 4 keys$') and has(o, r'^FILES 1 74cnCRclywg$') and not ERR,
+        ok(has(o, r'^YTCONFIG 5 keys$') and has(o, r'^FILES 1 74cnCRclywg$') and not ERR,
            'Y9 config file: player client version/UA replaced without a rebuild (server checked) %s' % ERR[:1])
         STATE['pver'] = '21.26.364'
 
@@ -357,7 +357,7 @@ def main():
         STATE['retry'] = -99                      # always SABR: gives up after 3 asks, short text
         del LOG[:]
         o, rc, san = run(['retry test', S, 'file 1'], YT, timeout=120)
-        ok(has(o, r'^RESULT rc=-1 .*msg=YouTube refused this video: only SABR streams') and not san,
+        ok(has(o, r'^RESULT rc=-1 .*msg=YouTube gave no direct link') and not san,
            'Y15 still no after the retries: the same short refusal text')
 
         o, rc, san = run(['nothing', S, 'list'], YT)

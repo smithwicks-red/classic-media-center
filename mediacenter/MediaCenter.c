@@ -3282,7 +3282,7 @@ static void DoAbout10(void)
             MoveTo(g.it[AB_TITLE].l, g.it[AB_TITLE].base); CToPStr("Classic Media Center", t); DrawString(t);
             TextFont(4); TextSize((short)g.mono_pt);                         /* Monaco */
             MoveTo(g.it[AB_VERSION].l, g.it[AB_VERSION].base);
-            CToPStr(MC_VARIANT_G3 ? "version 0.9 Beta \341 G3 build" : "version 0.9 Beta \341 G4 build", t); DrawString(t);
+            CToPStr(MC_VARIANT_G3 ? "version 0.9.1 Beta \341 G3 build" : "version 0.9.1 Beta \341 G4 build", t); DrawString(t);
             TextFont(gFontText); TextSize(bp); RGBForeColor(&ink);   /* (F12) body size of the layout */
             CToPStr("by smithwicks-red", t); MoveTo((short)(cx - StringWidth(t) / 2), g.it[AB_BY].base); DrawString(t);
             RGBForeColor(&link); TextFace(underline);

@@ -17,6 +17,7 @@ OURW="-Wall -Wextra -Wno-unused-function -Wno-multichar -Wdeclaration-after-stat
 $CC -std=c99 $BASE $OURW -c https_client.c -o $OUT/https_client.o
 $CC -std=c89 $BASE $OURW -Wno-long-long -c $MC/mc_core.c -o $OUT/mc_core.o
 $CC -std=c89 $BASE $OURW -Wno-long-long -c $MC/mc_fetch.c -o $OUT/mc_fetch.o
+$CC -std=c89 $BASE $OURW -pedantic -c $MC/mc_frag.c -o $OUT/mc_frag.o
 $CC -std=c89 $BASE $OURW -pedantic -c $MC/mc_provider.c -o $OUT/mc_provider.o
 $CC -std=c89 $BASE $OURW -pedantic -c $MC/mc_prov_ia.c -o $OUT/mc_prov_ia.o
 $CC -std=c89 $BASE $OURW -pedantic -c $MC/mc_prov_pt.c -o $OUT/mc_prov_pt.o
@@ -32,6 +33,6 @@ $CC -std=c89 $BASE $OURW -c $MC/mc_stream.c -o $OUT/mc_stream.o
 $CC -std=c99 $BASE -D_GNU_SOURCE -Wall -Wno-unused-function -c host/fake_mac.c -o $OUT/fake_mac.o
 $CC -std=c99 $BASE -Wall -Wno-unused-function -Wno-multichar -Wno-unused-variable -c host/mc05_host.c -o $OUT/mc05_host.o
 OBJS="$(ls $OUT/bearssl_*.o) $(ls $OUT/g_*.o) $OUT/https_client.o $OUT/fake_mac.o $OUT/test_anchor.o"
-$CC $BASE -o $OUT/mc05_host $OUT/mc05_host.o $OUT/mc_fetch.o $OUT/mc_core.o $OUT/mc_provider.o $OUT/mc_prov_ia.o $OUT/mc_prov_pt.o $OUT/mc_prov_yt.o $OUT/mc_prov_iac.o $OUT/mc_prov_nasa.o $OUT/mc_prov_fixture.o $OUT/AVCReorder.o \
+$CC $BASE -o $OUT/mc05_host $OUT/mc05_host.o $OUT/mc_fetch.o $OUT/mc_frag.o $OUT/mc_core.o $OUT/mc_provider.o $OUT/mc_prov_ia.o $OUT/mc_prov_pt.o $OUT/mc_prov_yt.o $OUT/mc_prov_iac.o $OUT/mc_prov_nasa.o $OUT/mc_prov_fixture.o $OUT/AVCReorder.o \
     $OUT/mc_stream.o $OUT/mc_proxy_ot.o $OUT/mc_notify.o $OUT/mc_proxy.o $OBJS
 echo "built $OUT/mc05_host"

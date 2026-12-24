@@ -76,5 +76,5 @@ const McProvider mc_prov_archive =
     IA_SearchReq, mc_search_begin, mc_search_feed, mc_search_end,
     IA_ItemReq, mc_meta_begin, mc_meta_feed, mc_prov_ia_item_end,
     NULL, NULL, NULL,
-    IA_MediaUrls, mc_g3_lighter, IA_AllowHost, NULL, NULL, NULL
+    IA_MediaUrls, mc_g3_lighter, IA_AllowHost, NULL, NULL, NULL, NULL
 };

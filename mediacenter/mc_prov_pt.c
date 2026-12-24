@@ -572,5 +572,5 @@ const McProvider mc_prov_peertube =
     PT_SearchReq, PT_SearchBegin, PT_SearchFeed, PT_SearchEnd,
     PT_ItemReq, PT_ItemBegin, PT_ItemFeed, PT_ItemEnd,
     NULL, NULL, NULL,
-    PT_MediaUrls, mc_g3_lighter, PT_AllowHost, NULL, NULL, NULL
+    PT_MediaUrls, mc_g3_lighter, PT_AllowHost, NULL, NULL, NULL, NULL
 };

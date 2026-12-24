@@ -238,5 +238,5 @@ const McProvider mc_prov_collections =
     IAC_SearchReq, mc_search_begin, mc_search_feed, mc_search_end,
     IAC_ItemReq, mc_meta_begin, mc_meta_feed, mc_prov_ia_item_end,
     NULL, NULL, NULL,
-    IAC_MediaUrls, mc_g3_lighter, IAC_AllowHost, NULL, NULL, &kSub
+    IAC_MediaUrls, mc_g3_lighter, IAC_AllowHost, NULL, NULL, &kSub, NULL
 };
