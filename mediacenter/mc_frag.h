@@ -28,7 +28,7 @@
 typedef void *(*McfgAlloc)(long n);
 typedef void  (*McfgFree)(void *p);
 
-#define MCFG_BLKN 1022             /* one block = 4 KB of 32-bit values   */
+#define MCFG_BLKN 4092             /* one block = 16 KB of 32-bit values; even */
 typedef struct McfgBlk
 {
     struct McfgBlk *next;
@@ -66,6 +66,8 @@ typedef struct McFrag
     McfgList       sync;           /* 1-based numbers of the key samples    */
     McfgList       chunks;         /* pairs: offset (final file), samples   */
     unsigned long  nsamples, dur;  /* dur in media units                    */
+    unsigned long  t0;             /* decode time of the first fragment     */
+    int            have_t0;
     long           min_cts;
     int            any_cts;
     int            all_sync;

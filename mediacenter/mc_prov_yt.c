@@ -66,7 +66,6 @@ unsigned long (*mc_yt_clock)(void) = NULL;
 #define MCYT_TOKMAX  1024
 #define MCYT_FMTS    8           /* formats[] entries kept per answer    */
 #define MCYT_ADAPT   3           /* (0.9.1) itags 134, 133, 160           */
-#define MCYT_AUDURLS 6           /* audio links put in the pool at most   */
 #define MCYT_BODYMAX 2048
 
 /* ================================================================
@@ -686,6 +685,7 @@ typedef struct
 {
     int  itag, width, height, fps, cipher, mp4, avc;
     int  aac, adef;              /* (0.9.1) audio/mp4 AAC-LC; default track */
+    int  snd;                    /* any audio/... type */
     long bitrate;
     unsigned long clen;
     long durMs;
@@ -704,7 +704,7 @@ static struct
     int  inFmt, poolFull;
     /* (0.9.1) the separate halves: H.264 360p/240p/144p and AAC-LC */
     YtFmt ad[MCYT_ADAPT];
-    int  nad, naudio, audUrls, split;    /* split: f[] = ad[] (PlayerVerdict) */
+    int  nad, naudio, split;    /* split: f[] = ad[] (PlayerVerdict) */
     YtFmt aud;
 } gP;
 static char gUrlSink[MC_URLMAX];
@@ -757,18 +757,27 @@ static int HaveAdapt(int itag)
     return 0;
 }
 
-/* one adaptiveFormats entry is complete: keep it if it is one of ours */
-static void AdaptEnd(void)
+/* one adaptiveFormats entry is complete: keep it if it is one of ours.
+   Only then does its link go into the pool (dubbed films list dozens) */
+static char gAdUrl[MC_URLMAX];
+
+static void AdaptEnd(McMeta *m)
 {
     YtFmt *x = &gP.cur;
-    if (x->aac || (x->itag >= 139 && x->itag <= 141)) gP.naudio++;
-    if (x->uoff == 0 || x->clen == 0 || x->clen == 0xFFFFFFFFUL) return;
+    if (x->snd) gP.naudio++;
+    if (gAdUrl[0] == 0 || x->clen == 0 || x->clen == 0xFFFFFFFFUL) return;
     if (WantVideo(x->itag) && x->mp4 && x->avc && !HaveAdapt(x->itag)
         && gP.nad < MCYT_ADAPT)
-        gP.ad[gP.nad++] = *x;
+    {
+        x->uoff = mcp_pool_add(m, gAdUrl);
+        if (x->uoff != 0) gP.ad[gP.nad++] = *x;
+    }
     else if (x->itag == 140 && x->aac
              && (gP.aud.uoff == 0 || (x->adef && !gP.aud.adef)))
-        gP.aud = *x;              /* dubbed films: the default sound track */
+    {                             /* dubbed films: the default sound track */
+        x->uoff = mcp_pool_add(m, gAdUrl);
+        if (x->uoff != 0) gP.aud = *x;
+    }
 }
 
 static void player_cb(void *user, const McJson *j, int kind, const char *val,
@@ -790,12 +799,13 @@ static void player_cb(void *user, const McJson *j, int kind, const char *val,
         if (kind == MC_J_OBJ_BEGIN)
         {
             memset(&gP.cur, 0, sizeof gP.cur);
+            gAdUrl[0] = 0;
             gP.inFmt = prog ? 1 : 2;
             if (!prog) gP.nadapt++;
             return;
         }
         if (!gP.inFmt) return;
-        if (kind == MC_J_OBJ_END && !prog) { AdaptEnd(); gP.inFmt = 0; return; }
+        if (kind == MC_J_OBJ_END && !prog) { AdaptEnd(m); gP.inFmt = 0; return; }
         if (kind == MC_J_OBJ_END)
         {
             if (gP.nf < MCYT_FMTS) gP.f[gP.nf++] = gP.cur;
@@ -820,10 +830,8 @@ static void player_cb(void *user, const McJson *j, int kind, const char *val,
                 || !GvUrlOk(j->lsink))
                 return;                                   /* unusable */
             if (!prog)
-            {   /* (0.9.1) only the links we may use go into the pool */
-                if (gP.cur.itag == 140 && gP.audUrls < MCYT_AUDURLS) gP.audUrls++;
-                else if (!WantVideo(gP.cur.itag) || HaveAdapt(gP.cur.itag)) return;
-                gP.cur.uoff = mcp_pool_add(m, j->lsink);
+            {   /* (0.9.1) AdaptEnd decides whether it goes into the pool */
+                strcpy(gAdUrl, j->lsink);
                 return;
             }
             gP.cur.uoff = mcp_pool_add(m, j->lsink);
@@ -834,6 +842,7 @@ static void player_cb(void *user, const McJson *j, int kind, const char *val,
         {
             gP.cur.mp4 = strncmp(val, "video/mp4", 9) == 0;
             gP.cur.avc = Has(val, "avc1");
+            gP.cur.snd = strncmp(val, "audio/", 6) == 0;
             gP.cur.aac = strncmp(val, "audio/mp4", 9) == 0 && Has(val, "mp4a.40.2");
         }
         else if (K(j, 3, "contentLength")) gP.cur.clen = ULong(val);
@@ -991,7 +1000,9 @@ static long Rank(const McFile *f, int g3, long mhz)
     if (gP.split)
     {   /* (0.9.1) 240p on a G3 (or smooth-first), else 360p; then the
            smaller ones, then the larger ones */
-        long want = (g3 || mc_smooth()) ? 240L : 360L, h = f->height;
+        long want = (g3 || mc_smooth()) ? 240L : 360L;
+        long h = f->width > 0 && f->width < f->height ? f->width : f->height;
+                                      /* upright films: 360p is 360 wide */
         return h <= want ? want - h : 1000L + h;
     }
     if (mc_smooth()) return (long)f->height;

@@ -87,13 +87,13 @@ PL = {n: json.load(open(os.path.join(HERE, 'fixtures', 'player_%s.json' % n), en
       for n in ('android_sabr', 'ios_producer')}
 VID = '74cnCRclywg'
 UA = 'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)'
-LOG, ERR, GETS = [], [], []
+LOG, ERR, GETS, DUB = [], [], [], []
 MEDIA = {}
 ST = {}
 
 
 def reset(**k):
-    del LOG[:], ERR[:], GETS[:]
+    del LOG[:], ERR[:], GETS[:], DUB[:]
     ST.clear()
     ST.update(k)
 
@@ -111,6 +111,17 @@ def answer(client):
         if ST.get('noaudiolink') and f['itag'] in (139, 140):
             del f['url']
         if ST.get('silent') and f['itag'] in (139, 140):
+            continue
+        if ST.get('opus') and f['itag'] in (139, 140):
+            f.update(itag=251, mimeType='audio/webm; codecs="opus"')
+        if ST.get('upright') and f['itag'] in (134, 133, 160):
+            f['width'], f['height'] = {134: (360, 640), 133: (240, 426), 160: (144, 256)}[f['itag']]
+        if ST.get('dubs') and f['itag'] == 140:
+            for i in range(ST['dubs']):
+                g = json.loads(json.dumps(f))
+                g['url'] += '&dub=%d' % i
+                g['audioTrack'] = {'displayName': 'x%d' % i, 'id': 'l%d.3' % i, 'audioIsDefault': i == ST['dubs'] - 1}
+                keep.append(g)
             continue
         keep.append(f)
     j['streamingData']['adaptiveFormats'] = keep
@@ -145,6 +156,8 @@ class H(BaseHTTPRequestHandler):
                 ERR.append('client %r' % c)
             if self.headers.get('X-YouTube-Client-Name') != '92' or self.headers.get('User-Agent') != UA:
                 ERR.append('headers %r' % dict(self.headers))
+        if ST.get('retired') and c['clientName'] == 'IOS_PRODUCER':
+            return self.js(400, '{"error":{"code":400}}')
         self.js(200, json.dumps(answer(c['clientName'])))
 
     def do_GET(self):
@@ -153,6 +166,7 @@ class H(BaseHTTPRequestHandler):
         d = MEDIA[t]
         rg = self.headers.get('Range')
         GETS.append((t, rg, n))
+        DUB.append(q.get('dub', ['-'])[0])
         if self.headers.get('User-Agent') != UA:
             ERR.append('media UA %r' % self.headers.get('User-Agent'))
         lo, hi, code = 0, len(d) - 1, 200
@@ -325,6 +339,31 @@ def main():
         o, rc, san = run(['popeye', S, 'file 2'], G4, timeout=120)
         mv = movies()
         ok(has(o, r'^RESULT rc=0 ') and mv and not san, 'S12 a chosen row plays %s' % [os.path.basename(x) for x in mv])
+
+        reset(upright=1)
+        o, rc, san = run(['popeye', S], G4, timeout=120)
+        mv = movies()
+        ok(has(o, r'^RESULT rc=0 ') and mv and mv[0].endswith('-134.mov'), 'S14 an upright film (360x640): 360p, not 144p')
+
+        open(cfg + '3', 'w').write(open(cfg).read().replace('retry_secs=0', 'retry_secs=1'))
+        reset(retired=1)
+        o, rc, san = run(['popeye', S, 'list'], dict(G4, MC_YT_CONFIG=cfg + '3'), timeout=60)
+        ok(LOG == ['ANDROID', 'IOS_PRODUCER'] * 3 and has(o, r'retrying in 1 s') and not san
+           and has(o, r'^RESULT rc=-1 .*msg=YouTube gave no direct link'),
+           'S15 the second client answers 400: ANDROID keeps its two pauses and retries %s' % LOG)
+
+        reset(dubs=9)
+        o, rc, san = run(['popeye', S], G4, timeout=120)
+        ok(has(o, r'^RESULT rc=0 ') and set(DUB) == {'-', '8'} and not san, 'S16 nine sound tracks: the default one, last in the list %s' % set(DUB))
+
+        reset(opus=1)
+        o, rc, san = run(['popeye', S, 'list'], G4)
+        ok(has(o, r'^RESULT rc=-1 .*msg=YouTube gave no direct link'), 'S17 only Opus sound: refused, not played silent')
+
+        reset()
+        o, rc, san = run(['popeye', S], dict(G4, MC_FAIL_REORDER='1'), timeout=120)
+        ok(has(o, r'^RESULT rc=-1 .*msg=Not enough memory') and not movies() and not movies('.part') and not san,
+           'S18 no memory for the B-frame tables: refused, no scrambled film kept')
 
         big = MEDIA[134]
         MEDIA[134] = big + struct.pack('>I', 34 << 20) + b'free' + bytes((34 << 20) - 8)

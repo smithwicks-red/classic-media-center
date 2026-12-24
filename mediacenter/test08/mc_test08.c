@@ -77,7 +77,7 @@ static void Variant(void)
     CHECK(mcv_note(1, 0, 0) == MCV_NOTE_NONE);
     CHECK(mcv_note(0, 1, 1) == MCV_NOTE_NONE);           /* odd: cput G3 + altivec bit */
     mcv_banner(1, 0, 1, t, (long)sizeof t);
-    CHECK(strcmp(t, "0.9 G3 (G3 build on a G4)") == 0);
+    CHECK(strcmp(t, "0.9.1 G3 (G3 build on a G4)") == 0);
     mcv_banner(1, 1, 0, t, (long)sizeof t);
     CHECK(strcmp(t, "0.9.1 G3") == 0);
     mcv_banner(0, 0, 1, t, (long)sizeof t);

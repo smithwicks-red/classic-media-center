@@ -628,6 +628,7 @@ static int CbIdle(void *r, int busy)
 
 static void *CbAlloc(long n) { return MemAlloc(n); }
 static void  CbRelease(void *p) { MemFree(p); }
+static void *CbAllocBig(long n) { return MemAllocBig(n); }              /* (0.9.1) */
 
 static unsigned char *CbRebuild(const unsigned char *moov, long len,
                                 const char *url, long *outLen)
@@ -1063,6 +1064,7 @@ static void SetupEnv(void)
     gEnv.status = CbStatus;
     gEnv.idle = CbIdle;
     gEnv.alloc = CbAlloc;
+    gEnv.alloc_big = CbAllocBig;
     gEnv.release = CbRelease;
     gEnv.rebuild = CbRebuild;
     gEnv.open_ref = CbOpenRef;

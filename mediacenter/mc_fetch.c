@@ -1272,6 +1272,7 @@ static int SplitDownload(McfEnv *e, const char *id, McMeta *m, const McCand *c,
     McfReq  q;
     HC_Request rq;
     SplitDl *s;
+    void  *(*big)(long n);
 
     *reused = 0;
     if (sp->vsize == 0 || sp->vsize > 0x7FF00000UL || sp->asize > 0x7FF00000UL - sp->vsize)
@@ -1354,8 +1355,9 @@ static int SplitDownload(McfEnv *e, const char *id, McMeta *m, const McCand *c,
         return MCF_ERR_FILE;
     }
 
-    mc_frag_init(&s->fr[0], e->alloc, e->release, 8UL, sp->vsize);
-    mc_frag_init(&s->fr[1], e->alloc, e->release, 8UL + sp->vsize, sp->asize);
+    big = e->alloc_big != NULL ? e->alloc_big : e->alloc;
+    mc_frag_init(&s->fr[0], big, e->release, 8UL, sp->vsize);
+    mc_frag_init(&s->fr[1], big, e->release, 8UL + sp->vsize, sp->asize);
     memset(&q, 0, sizeof q);
     q.e = e;
     q.iref = s;
@@ -1467,6 +1469,11 @@ static int SplitDownload(McfEnv *e, const char *id, McMeta *m, const McCand *c,
             {
                 rc = MCF_ERR_FORMAT;
                 Copy(e->message, "Could not build the local movie header.", sizeof e->message);
+            }
+            else if (mc_reorder_failed)
+            {   /* it would show the pictures in the wrong order */
+                rc = MCF_ERR_NOMEM;
+                Copy(e->message, "Not enough memory to finish this film.", sizeof e->message);
             }
         }
     }
@@ -1931,7 +1938,9 @@ static void Status(McfEnv *e, const char *line)
 /* metadata of a hit -> m. 0 ok, -1 Fail()ed */
 static int OpenMeta(McfEnv *e, const McHit *hit, McMeta *m)
 {
-    int r, tries = 0;
+    int  r, tries = 0;
+    long firstRetry;
+    char first[160];
     L(e, "\nItem: %.96s (%.104s)\n", hit->title, hit->identifier);
     for (;;)
     {   /* (M70-F4) a refusal that may be temporary (YouTube SABR-only /
@@ -1945,7 +1954,19 @@ static int OpenMeta(McfEnv *e, const McHit *hit, McMeta *m)
         {   /* (0.9.1) the provider has a second way to ask: at once */
             L(e, "%s\n", mcp_refusal());
             L(e, "Asking %.20s another way.\n", mcp_current()->name);
+            strcpy(first, mcp_refusal());
+            firstRetry = mcp_refusal_retry();
             r = mcf_meta(e, hit->identifier, m);
+            if (r != 0 && r != -11 && (r != MCP_ITEM_REFUSED || mcp_refusal_retry() <= 0)
+                && firstRetry > 0)
+            {   /* the second way is closed: as if it had not been tried */
+                L(e, "The other way failed too: %s\n", r == MCP_ITEM_REFUSED
+                  ? mcp_refusal() : e->message);
+                mcp_set_refusal(first);
+                mcp_set_refusal_retry(firstRetry);
+                e->message[0] = 0;
+                r = MCP_ITEM_REFUSED;
+            }
         }
         if (r != MCP_ITEM_REFUSED || tries >= 2 || mcp_refusal_retry() <= 0) break;
         secs = mcp_refusal_retry() * (tries == 0 ? 1L : 2L);
@@ -2077,6 +2098,7 @@ int mcf_play_file(McfEnv *e, const char *id, McMeta *m, int fi,
             e->g3note[0] = 0;
             refusal[0] = 0;
             e->message[0] = 0;
+            mc_file_cand(f, &c);    /* (0.9.1) its link may have been renewed */
             r = TryCand(e, id, m, &c, urls, refusal, &sawHttps, &checked,
                         0);
         }

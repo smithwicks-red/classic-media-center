@@ -15,6 +15,7 @@
 #define MCFG_CAP_MAX   (1024UL * 1024UL)    /* largest moov / moof taken   */
 #define MCFG_MOVIE_TS  600UL                /* QuickTime's usual time scale */
 #define MCFG_MAX_TS    1000000UL
+#define MCFG_MAX_LEAD  36000UL              /* 60 s between sound and picture */
 #define MCFG_MAX_SAMP  2000000UL            /* 18 h of 30 fps               */
 
 static unsigned long R32(const unsigned char *p)
@@ -186,6 +187,9 @@ static int TakeTraf(McFrag *f, unsigned long at, unsigned long end)
                 t = R32(b + x + 8);
             }
             else t = R32(b + x + 4);
+            if (!f->have_t0) { f->t0 = t; f->have_t0 = 1; }
+            if (t < f->t0 || t - f->t0 > 0x7FFFFFFFUL) goto cut;
+            t -= f->t0;
             if (t > f->dur && f->nsamples > 0)
             {   /* a gap: the last sample stays up longer. Its run is split */
                 McfgBlk *k = f->stts.tail;
@@ -199,7 +203,7 @@ static int TakeTraf(McFrag *f, unsigned long at, unsigned long end)
                 else k->v[k->used - 1] = d + gap;
                 f->dur = t;
             }
-            else if (t < f->dur)
+            else if (t < f->dur && f->nsamples > 0)
                 return Bad(f, MCFG_ERR_FORMAT, "The film's fragments overlap in time.");
         }
         else if (Is(ty, "trun"))
@@ -252,8 +256,18 @@ static int TakeTraf(McFrag *f, unsigned long at, unsigned long end)
                     || AddRun(f, &f->ctts, (unsigned long)c)) return 1;
                 if (f->nsamples == 1 || c < f->min_cts) f->min_cts = c;
                 if (c != 0) f->any_cts = 1;
-                if (g & 0x10000UL) f->all_sync = 0;
-                else if (Add(f, &f->sync, f->nsamples)) return 1;
+                if (g & 0x10000UL)
+                {   /* no list while every sample is a key sample (sound):
+                       write 1 .. n-1 when the first other one appears */
+                    if (f->all_sync)
+                    {
+                        unsigned long j;
+                        f->all_sync = 0;
+                        for (j = 1; j < f->nsamples; j++)
+                            if (Add(f, &f->sync, j)) return 1;
+                    }
+                }
+                else if (!f->all_sync && Add(f, &f->sync, f->nsamples)) return 1;
             }
             if (off < f->box_at + f->cap_len || off > f->size || total > f->size - off)
                 return Bad(f, MCFG_ERR_FORMAT, "The film's fragments point outside the file.");
@@ -451,6 +465,7 @@ typedef struct
     const McFrag  *f;
     unsigned long  hdlr, hdlrN, xmhd, xmhdN, stsd, stsdN;    /* whole boxes */
     unsigned long  ts, lang, w, h, start, dur, mdur;
+    unsigned long  lead;           /* movie units before this track starts  */
     int            video;
 } Trk;
 
@@ -519,17 +534,19 @@ static void WTrak(Out *o, const Trk *t, unsigned long id)
 
     tr = Open(o, "trak");
     at = Open(o, "tkhd");
-    W32(o, 7UL); W32(o, 0); W32(o, 0); W32(o, id); W32(o, 0); W32(o, t->mdur);
+    W32(o, 7UL); W32(o, 0); W32(o, 0); W32(o, id); W32(o, 0); W32(o, t->lead + t->mdur);
     W32(o, 0); W32(o, 0); W32(o, 0); W32(o, t->video ? 0UL : 0x01000000UL);
     WMatrix(o);
     W32(o, t->w); W32(o, t->h);
     Shut(o, at);
-    if (t->start != 0)
+    if (t->start != 0 || t->lead != 0)
     {
         unsigned long el;
         at = Open(o, "edts");
         el = Open(o, "elst");
-        W32(o, 0); W32(o, 1UL); W32(o, t->mdur); W32(o, t->start); W32(o, 0x10000UL);
+        W32(o, 0); W32(o, t->lead != 0 ? 2UL : 1UL);
+        if (t->lead != 0) { W32(o, t->lead); W32(o, 0xFFFFFFFFUL); W32(o, 0x10000UL); }
+        W32(o, t->mdur); W32(o, t->start); W32(o, 0x10000UL);
         Shut(o, el);
         Shut(o, at);
     }
@@ -620,6 +637,13 @@ unsigned char *mc_frag_moov(const McFrag *v, const McFrag *a, long *outLen,
     if (v->err != 0 || v->moov == NULL || FindTrk(v, 1, &tv) != 0) return NULL;
     memset(&ta, 0, sizeof ta);
     if (a != NULL && (a->err != 0 || a->moov == NULL || FindTrk(a, 0, &ta) != 0)) return NULL;
+    if (a != NULL)
+    {   /* fragments that do not count from 0 (a trimmed film): only the
+           difference between picture and sound matters */
+        unsigned long lv = ToMovie(v->t0, tv.ts), la = ToMovie(a->t0, ta.ts);
+        if (lv > la) tv.lead = lv - la; else ta.lead = la - lv;
+        if (tv.lead > MCFG_MAX_LEAD || ta.lead > MCFG_MAX_LEAD) return NULL;
+    }
     o.p = NULL;
     for (pass = 0; pass < 2; pass++)
     {
@@ -628,7 +652,7 @@ unsigned char *mc_frag_moov(const McFrag *v, const McFrag *a, long *outLen,
         at = Open(&o, "moov");
         mv = Open(&o, "mvhd");
         W32(&o, 0); W32(&o, 0); W32(&o, 0); W32(&o, MCFG_MOVIE_TS);
-        W32(&o, tv.mdur > ta.mdur ? tv.mdur : ta.mdur);
+        W32(&o, tv.lead + tv.mdur > ta.lead + ta.mdur ? tv.lead + tv.mdur : ta.lead + ta.mdur);
         W32(&o, 0x10000UL); W32(&o, 0x01000000UL); W32(&o, 0); W32(&o, 0);
         WMatrix(&o);
         W32(&o, 0); W32(&o, 0); W32(&o, 0); W32(&o, 0); W32(&o, 0); W32(&o, 0);

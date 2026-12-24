@@ -29,6 +29,26 @@ for v in b n g; do
   [ "$(md "$W/j1.mov" v | cut -d, -f2)" = "$(md "$W/$v.mp4" v | cut -d, -f2)" ]; ok $? "$v: pictures, with sound"
   [ "$(md "$W/j1.mov" a "-c copy" | cut -d, -f2)" = "$(md "$W/a.mp4" a "-c copy" | cut -d, -f2)" ]; ok $? "$v: sound packets"
 done
+# a film whose clock starts at 5 s (every tfdt + 5 s): the same movie; only the sound late: a lead
+shift5() { python3 -I - "$1" "$2" "$3" <<'P'
+import struct, sys
+b = bytearray(open(sys.argv[1], 'rb').read()); i = 0; ts = int(sys.argv[3])
+while True:
+    i = b.find(b'tfdt', i)
+    if i < 0: break
+    v = b[i + 4]; f = '>Q' if v else '>I'
+    struct.pack_into(f, b, i + 8, struct.unpack_from(f, b, i + 8)[0] + 5 * ts); i += 4
+open(sys.argv[2], 'wb').write(b)
+P
+}
+ts() { ffprobe -v error -show_entries stream=time_base -of csv=p=0 "$1" | cut -d/ -f2; }
+shift5 "$W/b.mp4" "$W/b5.mp4" "$(ts "$W/b.mp4")"; shift5 "$W/a.mp4" "$W/a5.mp4" "$(ts "$W/a.mp4")"
+"$W/ft" join "$W/b.mp4" - "$W/z0.mov" 1 >/dev/null; "$W/ft" join "$W/b5.mp4" - "$W/z5.mov" 1 >/dev/null
+[ "$(md "$W/z0.mov" v)" = "$(md "$W/z5.mov" v)" ]; ok $? "clock from 5 s: no hole"
+"$W/ft" join "$W/b5.mp4" "$W/a5.mp4" "$W/z6.mov" 1 >/dev/null; "$W/ft" join "$W/b.mp4" "$W/a.mp4" "$W/z7.mov" 1 >/dev/null
+[ "$(tail -c 9000 "$W/z6.mov" | md5sum)" = "$(tail -c 9000 "$W/z7.mov" | md5sum)" ]; ok $? "both from 5 s: the same header"
+"$W/ft" join "$W/b.mp4" "$W/a5.mp4" "$W/z8.mov" 1 >/dev/null
+[ "$(ffprobe -v error -select_streams a -show_entries stream=start_time -of csv=p=0 "$W/z8.mov" | cut -c1-3)" = "5.0" ]; ok $? "sound 5 s later: kept"
 for v in b g a; do "$W/ft" fuzz "$W/$v.mp4" ${ROUNDS:-4000} 7 > "$W/o" 2>&1; ok $? "fuzz $v: $(tail -3 "$W/o")"; done
 "$W/ft" oom "$W/b.mp4" >/dev/null; ok $? "oom"
 echo "mc_test091: $P passed, $N failed"
