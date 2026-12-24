@@ -493,5 +493,5 @@ const McProvider mc_prov_nasa =
     NASA_SearchReq, NASA_SearchBegin, NASA_SearchFeed, NASA_SearchEnd,
     NASA_ItemReq, NASA_ItemBegin, NASA_ItemFeed, NASA_ItemEnd,
     NULL, NULL, NULL,
-    NASA_MediaUrls, mc_g3_lighter, NASA_AllowHost, NULL, NASA_RedirectOk, NULL
+    NASA_MediaUrls, mc_g3_lighter, NASA_AllowHost, NULL, NASA_RedirectOk, NULL, NULL
 };

@@ -109,6 +109,16 @@ typedef struct McSubSource
     int         (*current)(void);
 } McSubSource;
 
+/* (0.9.1) a file offered as a picture-only and a sound-only half (YouTube's
+   "adaptive" formats, both fragmented MP4) */
+typedef struct McSplit
+{
+    unsigned long vsize, asize;    /* exact sizes in bytes; asize 0 = the
+                                      film has no sound (aurl "")         */
+    long          fps100;          /* 0 = unknown                         */
+    char          aurl[MC_URLMAX]; /* the sound; the picture is urls[0]   */
+} McSplit;
+
 typedef struct McProvider
 {
     int           id;           /* MCP_ID_*                            */
@@ -163,6 +173,9 @@ typedef struct McProvider
     int  (*redirect_ok)(const char *from_host, const char *to_host, int tls);
     /* (0.7d) optional: the second pop-up (NULL = none) */
     const McSubSource *sub;
+    /* (0.9.1) optional: 1 = c comes in two halves, s filled (call it after
+       media_urls); 0 = one ordinary file (NULL = always 0) */
+    int  (*split)(const McMeta *m, const McCand *c, McSplit *s);
 } McProvider;
 
 /* ---------------- registry ---------------- */
@@ -226,6 +239,10 @@ const char *mcp_refusal(void);
    cleared by every mcp_set_refusal */
 void        mcp_set_refusal_retry(long secs);
 long        mcp_refusal_retry(void);
+/* (0.9.1) the provider has another way to ask (YouTube: a second client):
+   ask again at once, no pause, no message. Cleared by mcp_set_refusal */
+void        mcp_set_refusal_again(void);
+int         mcp_refusal_again(void);
 /* (0.7c) MCP_F_EXPIRING: mc_fetch.c marks the open item's URLs stale when
    a media server answers 403; the provider's resolve_req sees it (and
    takes it back) and asks the site again. */

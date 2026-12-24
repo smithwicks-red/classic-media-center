@@ -649,6 +649,7 @@ static unsigned char *BuildReferenceMovie(const unsigned char *moov,
        documented value for inPlace = 0). Movies without B-frames come
        back AVCR_NOCHANGE; on any error the movie stays exactly as 0.3
        built it. */
+    mc_reorder_failed = 0;                                    /* (0.9.1) */
     if (mc_decoder_level() >= MC_DECODER_MAINHIGH)
     {
         AVCR_Input   ri;
@@ -674,8 +675,11 @@ static unsigned char *BuildReferenceMovie(const unsigned char *moov,
             len = (long)ro.moovSize;
         }
         else if (rc != AVCR_NOCHANGE)
+        {
+            mc_reorder_failed = 1;
             Say("    B-frame rewrite not done (%s); movie left as it was.\n",
                 AVCR_ErrorString(rc));
+        }
     }
 #endif
 
@@ -1416,6 +1420,21 @@ static void *MemAlloc(long n)
     memcpy(*h + 4, &h, sizeof(h));
     return *h + 16;
 }
+
+#ifdef H264STREAM_LIBRARY
+/* (0.9.1) for megabytes of tables while the network is busy: temporary
+   memory first, the application heap only when there is none */
+static void *MemAllocBig(long n)
+{
+    OSErr  err;
+    Handle h = TempNewHandle((Size)(n + 16), &err);
+    if (h == NULL || err != noErr) return MemAlloc(n);
+    HLock(h);
+    WR32((unsigned char *)*h, kTagTemp);
+    memcpy(*h + 4, &h, sizeof(h));
+    return *h + 16;
+}
+#endif
 
 static void MemFree(void *v)
 {

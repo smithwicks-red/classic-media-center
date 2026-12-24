@@ -74,5 +74,8 @@ echo "### 11. (0.8) Mac-only files against the Toolbox stubs: MediaCenter.c (bot
 step "11 syntax_mc08" "" "MediaCenter.c errors 0" sh $T/tls18/host/syntax_mc08.sh
 echo "### 12. (1.0) posters state machine + URLs, durations, details lines, prefs round-trip + 0.8 compatibility, provisional G3 verdict (Pismo table), 640x460 layout (x86-64 ASan+UBSan + qemu-ppc)"
 step "12 test10" "passed|FAIL|memory|predicted" "passed" sh $T/mediacenter/test10/run_test10.sh ${MC_VARIANT_G3:-0}
+echo "### 13. (0.9.1) YouTube's separate picture + sound: mc_frag.c (joins, fuzz, no memory; x86 ASan+UBSan + qemu-ppc), e2e through mc05_host"
+step "13 test091" "passed|FAIL" "e2e: [0-9]+ passed" env BASE_PORT=$(( ${BASE_PORT:-$DEF_BASE} + 50 )) PROXY_PORT=$(( ${PROXY_PORT:-$DEF_PROXY} + 50 )) \
+  sh $T/mediacenter/test091/run_test091.sh "$T/tls18/host"
 if [ $NFAIL -ne 0 ]; then echo "### FAILED: $NFAIL step(s)"; exit 1; fi
 echo "### all steps passed"

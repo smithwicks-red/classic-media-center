@@ -49,6 +49,10 @@ typedef struct McfEnv
     void  (*status)(void *ref, const char *line); /* status line only  */
     int   (*idle)(void *ref, int busy);           /* nonzero = stop    */
     void *(*alloc)(long n);
+    /* (0.9.1) for a long film's tables (MBs): memory from OUTSIDE the
+       application heap first, so the network keeps its own. Freed with
+       release. NULL = alloc */
+    void *(*alloc_big)(long n);
     void  (*release)(void *p);
     /* moov -> reference movie (url != NULL) or the moov of a
        self-contained movie (url == NULL). Block from alloc. */

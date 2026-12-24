@@ -60,7 +60,7 @@
 #endif
 #endif
 
-#define MC_VERSION "0.9"
+#define MC_VERSION "0.9.1"
 
 #if MC_VARIANT_G3
 #define MC_VARIANT_NAME "G3"

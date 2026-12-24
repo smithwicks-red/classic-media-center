@@ -25,11 +25,20 @@ It needs the H.264 decoder for QuickTime 6 from
 **H264 Classic 1.1** (recommended; 1.0 is the minimum) for Main/High profile; 17d also
 works. The older v15 decoder plays Baseline only, and Media Center tells you so.
 
-## Status: 0.9 Beta (December 2026)
+## Status: 0.9.1 Beta (December 2026)
 
-Downloads: `Classic Media Center 0.9 Beta G4.hqx` and `Classic Media Center 0.9 Beta G3.hqx`
+Downloads: `Classic Media Center 0.9.1 Beta G4.hqx` and `Classic Media Center 0.9.1 Beta G3.hqx`
 (BinHex; open with StuffIt Expander, then double-click the disk image it makes to mount it: it holds the
 application, a READ ME, an empty "H264 Decoder Log", "HOW TO USE THE LOG FILES" and the licences).
+
+### What is new in 0.9.1
+
+- **YouTube plays again.** YouTube often no longer gives the single 360p file that Media
+  Center relied on ("only SABR streams, no direct file"). Media Center now asks a second
+  way, fetches the picture and the sound separately, and joins them into one QuickTime movie,
+  all on the Mac itself. You can choose 360p, 240p or 144p; Play takes 360p on a G4 and
+  240p on a G3.
+- These films are **downloaded first**, then played. Streaming them comes later.
 
 ### What is new since 0.8
 
@@ -52,8 +61,8 @@ application, a READ ME, an empty "H264 Decoder Log", "HOW TO USE THE LOG FILES" 
 
 | Your Mac | Download | Why |
 |---|---|---|
-| G4 (AltiVec): Power Mac G4, PowerBook G4, iBook G4, eMac, Mac mini G4 | **Classic Media Center 0.9 Beta G4** | Plays 640x480 smoothly |
-| G3: PowerBook G3, iBook G3, iMac G3, Blue & White G3 | **Classic Media Center 0.9 Beta G3** | Picks lighter files first and can switch the screen to Thousands of colours while a film plays |
+| G4 (AltiVec): Power Mac G4, PowerBook G4, iBook G4, eMac, Mac mini G4 | **Classic Media Center 0.9.1 Beta G4** | Plays 640x480 smoothly |
+| G3: PowerBook G3, iBook G3, iMac G3, Blue & White G3 | **Classic Media Center 0.9.1 Beta G3** | Picks lighter files first and can switch the screen to Thousands of colours while a film plays |
 
 Both builds use the new look and run on either kind of Mac.
 
@@ -90,7 +99,7 @@ and QuickTime versions, RAM and QuickTime Player's memory size, colour depth, wh
 (and whether it has sound), and the log files if you have them. Logs can contain your IP
 address inside YouTube links: remove it before posting.
 
-> **Testers wanted.** Please try 0.9 Beta on any G3 or G4 and report what happens, good
+> **Testers wanted.** Please try 0.9.1 Beta on any G3 or G4 and report what happens, good
 > or bad: which Mac, how much RAM, Thousands or Millions, which film, and the two log files
 > ("Media Center Log" and "H264 Decoder Log", described in the READ ME in the download).
 > Reports go to this repository's Issues.
@@ -128,6 +137,7 @@ display; the G4 build on a G3 shows a one-time hint pointing at the G3 build.
   NASA `~small`/`~mobile`, PeerTube's lowest resolution). "Sharp first" in the Options
   menu restores the original order.
 - **YouTube** (640x360, format 18) is listed and streamed with the "may stutter" mark.
+  (0.9.1: often separate 360p/240p/144p files instead, downloaded first.)
 
 **Since 0.6.1 (the 0.7 work, never released on its own):**
 - **Sources:** a Source pop-up (and Source menu, Cmd-1 to Cmd-5) for the Internet

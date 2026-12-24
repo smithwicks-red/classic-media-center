@@ -431,6 +431,10 @@ int mc_avc_profile(const unsigned char *moov, long len, McAvcInfo *info);
 #define MC_DECODER_MAINHIGH  1  /* decoder 17 + AVCDecLib: Main/High   */
 void mc_set_decoder_level(int level);
 int  mc_decoder_level(void);
+/* (0.9.1) set by BuildReferenceMovie (H264Stream.c): 1 = the film has
+   B-frames and their tables could NOT be retimed (it would play in the
+   wrong order); cleared by every rebuild */
+extern int mc_reorder_failed;
 
 /* Verdict plus a one-line plain-English reason in msg[msgMax], for the
    decoder level set above. */

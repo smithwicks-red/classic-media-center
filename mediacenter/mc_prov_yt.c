@@ -27,7 +27,7 @@
               playabilityStatus.status OK -> streamingData.formats[] =
               [itag 18] with a direct signed "url" (~1130 chars, bound to
               the Mac's IP, expires in ~6 h). adaptiveFormats carry no url
-              (SABR only): never used. LOGIN_REQUIRED / UNPLAYABLE / no
+              for this client. LOGIN_REQUIRED / UNPLAYABLE / no
               url -> MCP_ITEM_REFUSED + one short LCD sentence.
     Every answer is scanned as it arrives (McJson push scanner with
     deepSkip: YouTube nests 39 deep; lsink: the long URL / token).
@@ -35,8 +35,15 @@
     itag 18 = MP4 480x360 (or 640x360) H.264 + AAC, moov at the front;
     its avcC says Main (0x4D) whatever mimeType claims: the moov verdict
     decides as for every provider (decoder 17d plays it; on a G3 the
-    0.6.1 budget gives "may stutter"). Nothing lighter exists on YouTube
-    today (adaptive = SABR only).
+    0.6.1 budget gives "may stutter").
+
+    (0.9.1) SECOND CLIENT. In December 2026 ANDROID often gets no itag 18
+    at all. Then the same video is asked for at once as IOS_PRODUCER
+    (fallback_* below), whose adaptiveFormats do carry direct links: the
+    picture (H.264: 134 = 360p, 133 = 240p, 160 = 144p) and the sound
+    (140 = AAC-LC) as two fragmented MP4 files. YT_Split hands both to
+    mc_fetch.c, which downloads and joins them (mc_frag.c). An answer that
+    has itag 18 is used exactly as before.
 
     The signed URL expires (MCP_F_EXPIRING): resolve_req asks /player
     again when the URL is older than url_max_age (5 h; less if YouTube
@@ -58,6 +65,7 @@ unsigned long (*mc_yt_clock)(void) = NULL;
 #define MCYT_TOKS    6           /* continuation tokens kept (pages 2..7) */
 #define MCYT_TOKMAX  1024
 #define MCYT_FMTS    8           /* formats[] entries kept per answer    */
+#define MCYT_ADAPT   3           /* (0.9.1) itags 134, 133, 160           */
 #define MCYT_BODYMAX 2048
 
 /* ================================================================
@@ -80,6 +88,21 @@ static YtCfg gCfg[] =
     { "player_sdk", "30", "" },
     { "player_os_name", "Android", "" },
     { "player_os_version", "11", "" },
+    { "player_device_make", "", "" },      /* (0.9.1) sent only when not empty */
+    { "player_device_model", "", "" },
+    /* (0.9.1) asked when the client above gives no usable file.
+       fallback_client_name empty = never */
+    { "fallback_client_name", "IOS_PRODUCER", "" },
+    { "fallback_client_version", "0.147.945", "" },
+    { "fallback_client_number", "92", "" },
+    { "fallback_user_agent",
+      "com.google.ios.youtubeproducer/0.147.945 "
+      "(iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)", "" },
+    { "fallback_sdk", "", "" },
+    { "fallback_os_name", "iPhone", "" },
+    { "fallback_os_version", "18.3.2.22D82", "" },
+    { "fallback_device_make", "Apple", "" },
+    { "fallback_device_model", "iPhone16,2", "" },
     { "search_client_name", "WEB", "" },
     { "search_client_version", "2.20260708.00.00", "" },
     { "search_client_number", "1", "" },
@@ -93,6 +116,8 @@ static YtCfg gCfg[] =
 };
 #define NCFG ((int)(sizeof gCfg / sizeof gCfg[0]))
 static int gCfgInit;
+static int gAskFallback;         /* (0.9.1) the next request for gReqId
+                                    goes out as the fallback client */
 
 void mc_yt_cfg_reset(void)
 {
@@ -158,6 +183,7 @@ int mc_yt_cfg_line(const char *line)
             if (ve - v >= MCYT_VALMAX || !ValOk(v, (long)(ve - v))) return -1;
             memcpy(gCfg[i].val, v, (size_t)(ve - v));
             gCfg[i].val[ve - v] = 0;
+            gAskFallback = 0;
             return 1;
         }
     }
@@ -220,10 +246,23 @@ static int UrlHost(const char *u, char *out, long cap)
     return n > 0 ? 0 : -1;
 }
 
-/* (M70-F3) the ANDROID player UA, for the moov/media GETs to googlevideo */
+/* (0.9.1) which client the open item was asked as: 0 = player_*, 1 =
+   fallback_* */
+static int gClient;
+
+static const char *PCfg(const char *what)
+{
+    char k[40];
+    strcpy(k, gClient ? "fallback_" : "player_");
+    strcat(k, what);
+    return Cfg(k);
+}
+
+/* (M70-F3) the player UA (0.9.1: of the client that answered), for the
+   moov/media GETs to googlevideo */
 static const char *YT_MediaUa(void)
 {
-    const char *u = Cfg("player_user_agent");
+    const char *u = PCfg("user_agent");
     return u[0] != 0 ? u : NULL;
 }
 
@@ -310,28 +349,38 @@ static int Put(char *b, long *n, long cap, const char *s, int esc)
 static char gBody[MCYT_BODYMAX];
 static char gHdr[400];
 
-/* the "context":{"client":{..}} of the player (ANDROID) or search (WEB) */
+/* the "context":{"client":{..}} of the player (gClient) or search (WEB) */
 static int Context(char *b, long *n, int player)
 {
     int bad = 0;
     bad |= Put(b, n, MCYT_BODYMAX, "{\"context\":{\"client\":{\"clientName\":\"", 0);
-    bad |= Put(b, n, MCYT_BODYMAX, Cfg(player ? "player_client_name" : "search_client_name"), 0);
+    bad |= Put(b, n, MCYT_BODYMAX, player ? PCfg("client_name") : Cfg("search_client_name"), 0);
     bad |= Put(b, n, MCYT_BODYMAX, "\",\"clientVersion\":\"", 0);
-    bad |= Put(b, n, MCYT_BODYMAX, Cfg(player ? "player_client_version" : "search_client_version"), 0);
+    bad |= Put(b, n, MCYT_BODYMAX, player ? PCfg("client_version") : Cfg("search_client_version"), 0);
     if (player)
     {
-        if (Cfg("player_sdk")[0])
+        if (PCfg("device_make")[0])                              /* (0.9.1) */
+        {
+            bad |= Put(b, n, MCYT_BODYMAX, "\",\"deviceMake\":\"", 0);
+            bad |= Put(b, n, MCYT_BODYMAX, PCfg("device_make"), 0);
+        }
+        if (PCfg("device_model")[0])
+        {
+            bad |= Put(b, n, MCYT_BODYMAX, "\",\"deviceModel\":\"", 0);
+            bad |= Put(b, n, MCYT_BODYMAX, PCfg("device_model"), 0);
+        }
+        if (PCfg("sdk")[0])
         {
             bad |= Put(b, n, MCYT_BODYMAX, "\",\"androidSdkVersion\":", 0);
-            bad |= Put(b, n, MCYT_BODYMAX, Cfg("player_sdk"), 0);
+            bad |= Put(b, n, MCYT_BODYMAX, PCfg("sdk"), 0);
             bad |= Put(b, n, MCYT_BODYMAX, ",\"osName\":\"", 0);
         }
         else bad |= Put(b, n, MCYT_BODYMAX, "\",\"osName\":\"", 0);
-        bad |= Put(b, n, MCYT_BODYMAX, Cfg("player_os_name"), 0);
+        bad |= Put(b, n, MCYT_BODYMAX, PCfg("os_name"), 0);
         bad |= Put(b, n, MCYT_BODYMAX, "\",\"osVersion\":\"", 0);
-        bad |= Put(b, n, MCYT_BODYMAX, Cfg("player_os_version"), 0);
+        bad |= Put(b, n, MCYT_BODYMAX, PCfg("os_version"), 0);
         bad |= Put(b, n, MCYT_BODYMAX, "\",\"userAgent\":\"", 0);
-        bad |= Put(b, n, MCYT_BODYMAX, Cfg("player_user_agent"), 0);
+        bad |= Put(b, n, MCYT_BODYMAX, PCfg("user_agent"), 0);
         bad |= Put(b, n, MCYT_BODYMAX, "\",\"hl\":\"", 0);
         bad |= Put(b, n, MCYT_BODYMAX, Cfg("hl"), 0);
     }
@@ -353,9 +402,9 @@ static int Headers(int player)
     gHdr[0] = 0;
     bad |= Put(gHdr, &n, (long)sizeof gHdr, "Content-Type: application/json\015\012"
                "X-YouTube-Client-Name: ", 0);
-    bad |= Put(gHdr, &n, (long)sizeof gHdr, Cfg(player ? "player_client_number" : "search_client_number"), 0);
+    bad |= Put(gHdr, &n, (long)sizeof gHdr, player ? PCfg("client_number") : Cfg("search_client_number"), 0);
     bad |= Put(gHdr, &n, (long)sizeof gHdr, "\015\012X-YouTube-Client-Version: ", 0);
-    bad |= Put(gHdr, &n, (long)sizeof gHdr, Cfg(player ? "player_client_version" : "search_client_version"), 0);
+    bad |= Put(gHdr, &n, (long)sizeof gHdr, player ? PCfg("client_version") : Cfg("search_client_version"), 0);
     bad |= Put(gHdr, &n, (long)sizeof gHdr, "\015\012", 0);
     return bad;
 }
@@ -635,6 +684,8 @@ static int YT_SearchEnd(McSearch *s)
 typedef struct
 {
     int  itag, width, height, fps, cipher, mp4, avc;
+    int  aac, adef;              /* (0.9.1) audio/mp4 AAC-LC; default track */
+    int  snd;                    /* any audio/... type */
     long bitrate;
     unsigned long clen;
     long durMs;
@@ -651,6 +702,10 @@ static struct
     YtFmt f[MCYT_FMTS];
     YtFmt cur;
     int  inFmt, poolFull;
+    /* (0.9.1) the separate halves: H.264 360p/240p/144p and AAC-LC */
+    YtFmt ad[MCYT_ADAPT];
+    int  nad, naudio, split;    /* split: f[] = ad[] (PlayerVerdict) */
+    YtFmt aud;
 } gP;
 static char gUrlSink[MC_URLMAX];
 static McJson gRJ;               /* the re-request's scanner (resolve) */
@@ -665,6 +720,9 @@ void mc_yt_forget(void)
     gHostNext = 0;
     gUrlTime = 0;
     gUrlMaxAge = 0;
+    gClient = 0;
+    gAskFallback = 0;
+    memset(&gP, 0, sizeof gP);
     mcp_set_refusal("");
     (void)mcp_take_stale();
 }
@@ -685,12 +743,55 @@ static int Has(const char *s, const char *w)
     return strstr(s, w) != NULL;
 }
 
+/* (0.9.1) the picture-only itags we use: H.264 at 360p, 240p, 144p, with a
+   30 fps ceiling (298/299 and up are 60 fps or HD: out of reach here) */
+static int WantVideo(int itag)
+{
+    return itag == 134 || itag == 133 || itag == 160;
+}
+
+static int HaveAdapt(int itag)
+{
+    int i;
+    for (i = 0; i < gP.nad; i++) if (gP.ad[i].itag == itag) return 1;
+    return 0;
+}
+
+/* one adaptiveFormats entry is complete: keep it if it is one of ours.
+   Only then does its link go into the pool (dubbed films list dozens) */
+static char gAdUrl[MC_URLMAX];
+
+static void AdaptEnd(McMeta *m)
+{
+    YtFmt *x = &gP.cur;
+    if (x->snd) gP.naudio++;
+    if (gAdUrl[0] == 0 || x->clen == 0 || x->clen == 0xFFFFFFFFUL) return;
+    if (WantVideo(x->itag) && x->mp4 && x->avc && !HaveAdapt(x->itag)
+        && gP.nad < MCYT_ADAPT)
+    {
+        x->uoff = mcp_pool_add(m, gAdUrl);
+        if (x->uoff != 0) gP.ad[gP.nad++] = *x;
+    }
+    else if (x->itag == 140 && x->aac
+             && (gP.aud.uoff == 0 || (x->adef && !gP.aud.adef)))
+    {                             /* dubbed films: the default sound track */
+        x->uoff = mcp_pool_add(m, gAdUrl);
+        if (x->uoff != 0) gP.aud = *x;
+    }
+}
+
 static void player_cb(void *user, const McJson *j, int kind, const char *val,
                       long len)
 {
     McMeta *m = (McMeta *)user;
     int d = j->depth;
     (void)len;
+    if (d == 5 && gP.inFmt == 2 && kind == MC_J_LIT && K(j, 3, "audioTrack")
+        && K(j, 4, "audioIsDefault"))
+    {
+        gP.cur.adef = strcmp(val, "true") == 0;
+        return;
+    }
     if (d == 4 && j->kind[3] == 'o' && j->kind[2] == 'a' && K(j, 0, "streamingData")
         && (K(j, 1, "formats") || K(j, 1, "adaptiveFormats")))
     {
@@ -698,11 +799,13 @@ static void player_cb(void *user, const McJson *j, int kind, const char *val,
         if (kind == MC_J_OBJ_BEGIN)
         {
             memset(&gP.cur, 0, sizeof gP.cur);
-            gP.inFmt = prog;
+            gAdUrl[0] = 0;
+            gP.inFmt = prog ? 1 : 2;
             if (!prog) gP.nadapt++;
             return;
         }
-        if (!prog || !gP.inFmt) return;
+        if (!gP.inFmt) return;
+        if (kind == MC_J_OBJ_END && !prog) { AdaptEnd(m); gP.inFmt = 0; return; }
         if (kind == MC_J_OBJ_END)
         {
             if (gP.nf < MCYT_FMTS) gP.f[gP.nf++] = gP.cur;
@@ -726,6 +829,11 @@ static void player_cb(void *user, const McJson *j, int kind, const char *val,
                 || UrlHost(j->lsink, host, (long)sizeof host) != 0
                 || !GvUrlOk(j->lsink))
                 return;                                   /* unusable */
+            if (!prog)
+            {   /* (0.9.1) AdaptEnd decides whether it goes into the pool */
+                strcpy(gAdUrl, j->lsink);
+                return;
+            }
             gP.cur.uoff = mcp_pool_add(m, j->lsink);
             if (gP.cur.uoff == 0) gP.poolFull = 1;
         }
@@ -734,6 +842,8 @@ static void player_cb(void *user, const McJson *j, int kind, const char *val,
         {
             gP.cur.mp4 = strncmp(val, "video/mp4", 9) == 0;
             gP.cur.avc = Has(val, "avc1");
+            gP.cur.snd = strncmp(val, "audio/", 6) == 0;
+            gP.cur.aac = strncmp(val, "audio/mp4", 9) == 0 && Has(val, "mp4a.40.2");
         }
         else if (K(j, 3, "contentLength")) gP.cur.clen = ULong(val);
         else if (K(j, 3, "approxDurationMs")) gP.cur.durMs = (long)(ULong(val) / 1000UL);
@@ -791,13 +901,15 @@ static int PlayerReq(const char *id, McReq *r)
     r->body = gBody;
     r->bodyLen = n;
     r->headers = gHdr;
-    r->ua = Cfg("player_user_agent");
+    r->ua = PCfg("user_agent");
     return 0;
 }
 
 static int YT_ItemReq(const McProvider *p, const char *id, McReq *r)
 {
     (void)p;
+    gClient = gAskFallback && strcmp(id, gReqId) == 0;
+    gAskFallback = 0;
     return PlayerReq(id, r);
 }
 
@@ -826,6 +938,19 @@ static void Retryable(void)
     mcp_set_refusal_retry((long)ULong(Cfg("retry_secs")));
 }
 
+/* (0.9.1) no combined file: use the separate picture and sound, if both
+   have direct links. 1 = f[] now holds the pictures */
+static int TakeSplit(void)
+{
+    int i;
+    if (gP.nad == 0) return 0;
+    if (gP.aud.uoff == 0 && gP.naudio > 0) return 0;   /* it HAS sound */
+    gP.nf = 0;
+    for (i = 0; i < gP.nad; i++) gP.f[gP.nf++] = gP.ad[i];
+    gP.split = 1;
+    return 1;
+}
+
 /* after a /player answer: 0 = usable formats in gP, else refusal set */
 static int PlayerVerdict(void)
 {
@@ -841,9 +966,12 @@ static int PlayerVerdict(void)
     for (i = 0; i < gP.nf; i++)
         if (gP.f[i].uoff != 0 && gP.f[i].mp4) usable++;
     if (usable) return 0;
+    if (TakeSplit()) return 0;
     if (gP.poolFull) Refuse("too many links (pool full).");
     else if (gP.nf > 0) Refuse("its files need a signature (no direct link).");
-    else if (gP.nadapt > 0 || gP.sabr) Refuse("only SABR streams, no direct file.");
+    else if (gP.nadapt > 0 || gP.sabr)      /* (0.9.1) was "only SABR ..." */
+        mcp_set_refusal("YouTube gave no direct link for this video. "
+                        "Try again later.");
     else Refuse("no playable file.");
     if (!gP.poolFull) Retryable();           /* (M70-F4) it came back later */
     return -1;
@@ -869,6 +997,14 @@ static long RankClassic(const McFile *f, int g3, long mhz)
 /* (0.8) smooth-first (mc_smooth) = lowest/lightest first; else the 0.7b order */
 static long Rank(const McFile *f, int g3, long mhz)
 {
+    if (gP.split)
+    {   /* (0.9.1) 240p on a G3 (or smooth-first), else 360p; then the
+           smaller ones, then the larger ones */
+        long want = (g3 || mc_smooth()) ? 240L : 360L;
+        long h = f->width > 0 && f->width < f->height ? f->width : f->height;
+                                      /* upright films: 360p is 360 wide */
+        return h <= want ? want - h : 1000L + h;
+    }
     if (mc_smooth()) return (long)f->height;
     return RankClassic(f, g3, mhz);
 }
@@ -883,7 +1019,15 @@ static int YT_ItemEnd(McMeta *m)
 
     if (mc_json_finish(&m->j) != 0) return -1;
     if (!gP.sawStatus && gP.nf == 0) return -1;      /* not a /player answer */
-    if (PlayerVerdict() != 0) return MCP_ITEM_REFUSED;
+    if (PlayerVerdict() != 0)
+    {   /* (0.9.1) ask once more as the fallback client */
+        if (gClient == 0 && !gP.live && Cfg("fallback_client_name")[0] != 0)
+        {
+            gAskFallback = 1;
+            mcp_set_refusal_again();
+        }
+        return MCP_ITEM_REFUSED;
+    }
     m->dur_s = gP.lenS;
     for (t = gP.vid; *t; t++) key = (key * 33UL + (unsigned char)*t) & 0x7FFFFFFFUL;
     for (i = 0; i < gP.nf && m->nfiles < MC_MAXFILES; i++)
@@ -899,7 +1043,7 @@ static int YT_ItemEnd(McMeta *m)
         Cpy(f->title, x->label, MC_TITLEMAX);
         Cpy(f->format, x->avc ? "h.264" : "MPEG4", MC_FMTMAX);
         Cpy(f->codec, x->avc ? "avc1" : "", 5);
-        f->size = x->clen;
+        f->size = x->clen + (gP.split ? gP.aud.clen : 0UL);
         f->width = x->width;
         f->height = x->height;
         f->itag = (short)x->itag;
@@ -909,7 +1053,10 @@ static int YT_ItemEnd(McMeta *m)
         f->state = MC_STATE_HINT;
         f->key = key;
         f->skey = key ^ (unsigned long)(x->itag * 7 + 1);
-        if (mc_cpu_g3()) f->note = MC_FILE_NOTE_STUTTER;   /* (0.8) owner: shown + streamed, marked */
+        if (mc_cpu_g3()                    /* (0.8) owner: shown + streamed, marked */
+            && (!gP.split || mc_g3_verdict(mhz, x->width, x->height, x->fps * 100L,
+                                           MC_PCLASS_MAIN, 1, NULL) != MC_G3_PLAYS))
+            f->note = MC_FILE_NOTE_STUTTER;
         if (m->dur_s == 0 && x->durMs > 0) m->dur_s = x->durMs;
         if (UrlHost(mcp_pool_get(m, x->uoff), host, (long)sizeof host) == 0) AllowAdd(host);
     }
@@ -1016,6 +1163,34 @@ static int YT_MediaUrls(const McProvider *p, const char *id, const McMeta *m,
     return 1;
 }
 
+/* (0.9.1) see McProvider.split */
+static int YT_Split(const McMeta *m, const McCand *c, McSplit *s)
+{
+    int  i, itag = -1;
+    char host[MCYT_HOSTMAX];
+    const char *u;
+    if (!gP.split) return 0;
+    for (i = 0; i < m->nfiles; i++)
+        if (strcmp(m->files[i].name, c->name) == 0) itag = m->files[i].itag;
+    for (i = 0; i < gP.nf; i++)
+        if (gP.f[i].itag == itag && gP.f[i].uoff != 0)
+        {
+            memset(s, 0, sizeof *s);
+            s->vsize = gP.f[i].clen;
+            s->fps100 = gP.f[i].fps * 100L;
+            if (gP.aud.uoff != 0)
+            {
+                u = mcp_pool_get(m, gP.aud.uoff);
+                if (strlen(u) >= (unsigned long)MC_URLMAX) return 0;
+                strcpy(s->aurl, u);
+                s->asize = gP.aud.clen;
+                if (UrlHost(u, host, (long)sizeof host) == 0) AllowAdd(host);
+            }
+            return 1;
+        }
+    return 0;
+}
+
 const McProvider mc_prov_youtube =
 {
     MCP_ID_YOUTUBE, "youtube", "YouTube",
@@ -1026,5 +1201,6 @@ const McProvider mc_prov_youtube =
     YT_SearchReq, YT_SearchBegin, YT_SearchFeed, YT_SearchEnd,
     YT_ItemReq, YT_ItemBegin, YT_ItemFeed, YT_ItemEnd,
     YT_ResolveReq, YT_ResolveFeed, YT_ResolveEnd,
-    YT_MediaUrls, mc_g3_lighter, YT_AllowHost, YT_MediaUa, YT_RedirectOk, NULL
+    YT_MediaUrls, mc_g3_lighter, YT_AllowHost, YT_MediaUa, YT_RedirectOk, NULL,
+    YT_Split
 };

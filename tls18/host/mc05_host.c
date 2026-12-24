@@ -43,7 +43,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void *MemAlloc(long n) { return malloc((size_t)(n ? n : 1)); }
+static int gInRebuild, gRebuildAllocs;      /* (0.9.1) MC_FAIL_REORDER: AVCReorder gets no memory */
+static void *MemAlloc(long n)
+{
+    if (gInRebuild && ++gRebuildAllocs > 1 && getenv("MC_FAIL_REORDER") != NULL) return NULL;
+    return malloc((size_t)(n ? n : 1));
+}
 static void  MemFree(void *p) { free(p); }
 static int   NetOpen(const char *h, unsigned short p) { (void)h; (void)p; return -1; }
 static long  NetSend(const char *b, long n) { (void)b; (void)n; return -1; }
@@ -92,7 +97,13 @@ static int HostDecoderLevel(void)
 }
 
 static unsigned char *CbRebuild(const unsigned char *m, long l, const char *u, long *o)
-{ return BuildReferenceMovie(m, l, u, o); }
+{
+    unsigned char *r;
+    gInRebuild = 1; gRebuildAllocs = 0;
+    r = BuildReferenceMovie(m, l, u, o);
+    gInRebuild = 0;
+    return r;
+}
 static int CbOpenRef(void *r, const char *name, const unsigned char *d, long n)
 {
     char p[1024]; FILE *f; const char *od = getenv("OUT_DIR");

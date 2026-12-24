@@ -166,14 +166,18 @@ static char gRefusal[160];
 static int  gStale;
 
 static long gRetry;
+static int  gAgain;                          /* (0.9.1) */
 
 void mcp_set_refusal_retry(long secs) { gRetry = secs; }
 long mcp_refusal_retry(void) { return gRetry; }
+void mcp_set_refusal_again(void) { gAgain = 1; }
+int  mcp_refusal_again(void) { return gAgain; }
 
 void mcp_set_refusal(const char *msg)
 {
     long n = (long)strlen(msg);
     gRetry = 0;
+    gAgain = 0;
     if (n > (long)sizeof gRefusal - 1) n = (long)sizeof gRefusal - 1;
     memcpy(gRefusal, msg, (size_t)n);
     gRefusal[n] = 0;

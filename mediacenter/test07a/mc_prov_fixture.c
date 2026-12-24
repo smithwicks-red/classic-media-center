@@ -321,5 +321,5 @@ const McProvider mc_prov_fixture =
     FX_SearchReq, FX_SearchBegin, FX_SearchFeed, FX_SearchEnd,
     FX_ItemReq, FX_ItemBegin, FX_ItemFeed, FX_ItemEnd,
     FX_ResolveReq, FX_ResolveFeed, FX_ResolveEnd,
-    FX_MediaUrls, mc_g3_lighter, NULL, NULL, NULL, NULL
+    FX_MediaUrls, mc_g3_lighter, NULL, NULL, NULL, NULL, NULL
 };

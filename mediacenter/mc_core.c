@@ -1654,6 +1654,8 @@ void mc_set_decoder_level(int level)
                                               : MC_DECODER_BASELINE;
 }
 
+int mc_reorder_failed = 0;                                /* (0.9.1) */
+
 int mc_decoder_level(void)
 {
     return mc_level;

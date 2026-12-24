@@ -15,7 +15,7 @@ AGENT=${AGENT:?set AGENT to the path of f20/guest scripts/agent.sh}
 S=${SHARE:-$HOME/mnt/h264-macos9-share}; ID=${1:?id}; T=${2:?tree}; M=$S/mc5t_manifest.txt
 mkdir -p "$S/mc5t_src"; : > "$M"
 FILES="mediacenter/MediaCenter.c mediacenter/H264Stream.c mediacenter/mc_core.c mediacenter/mc_core.h
-mediacenter/mc_fetch.c mediacenter/mc_fetch.h mediacenter/mc_stream.c mediacenter/mc_stream.h
+mediacenter/mc_fetch.c mediacenter/mc_fetch.h mediacenter/mc_frag.c mediacenter/mc_frag.h mediacenter/mc_stream.c mediacenter/mc_stream.h
 mediacenter/mc_proxy_ot.c mediacenter/mc_proxy_ot.h mediacenter/mc_notify.c mediacenter/mc_notify.h
 proxy/src/mc_proxy.c proxy/src/mc_proxy.h tls18/https_client.c tls18/https_client.h
 mediacenter/mc_ui.c mediacenter/mc_ui.h mediacenter/mc_layout.c mediacenter/mc_layout.h

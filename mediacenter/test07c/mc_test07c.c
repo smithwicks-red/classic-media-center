@@ -338,7 +338,7 @@ int main(int argc, char **argv)
     n = ReadTo(gFix, "id1_pl_ios.json", gBuf, (long)sizeof gBuf);
     r = ItemBuf(yt, gBuf, n, 4096);
     printf("  id1_pl_ios: r=%d \"%s\"\n", r, mcp_refusal());
-    CHECK(r == MCP_ITEM_REFUSED && strcmp(mcp_refusal(), "YouTube refused this video: only SABR streams, no direct file.") == 0);
+    CHECK(r == MCP_ITEM_REFUSED && strcmp(mcp_refusal(), "YouTube gave no direct link for this video. Try again later.") == 0);
     CHECK(mcp_refusal_retry() == 15L);                  /* (M70-F4) SABR-only may be temporary */
     n = ReadTo(gFix, "id1_pl_avr60.json", gBuf, (long)sizeof gBuf);
     CHECK(ItemBuf(yt, gBuf, n, 3) == MCP_ITEM_REFUSED && mcp_refusal_retry() == 15L);

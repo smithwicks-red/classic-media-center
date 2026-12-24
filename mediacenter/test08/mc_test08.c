@@ -61,12 +61,12 @@ static void Variant(void)
     long n;
     char text[200];
 
-    CHECK(strcmp(MC_VERSION, "0.9") == 0);
+    CHECK(strcmp(MC_VERSION, "0.9.1") == 0);
     CHECK(strcmp(MC_TARGET_NAME, MC_VARIANT_NAME) == 0);   /* (fix 3) host: the banner name follows the variant */
 #if MC_VARIANT_G3
-    CHECK(strcmp(MC_VARIANT_NAME, "G3") == 0 && strcmp(MC_VERSION_FULL, "0.9 G3") == 0);
+    CHECK(strcmp(MC_VARIANT_NAME, "G3") == 0 && strcmp(MC_VERSION_FULL, "0.9.1 G3") == 0);
 #else
-    CHECK(strcmp(MC_VARIANT_NAME, "G4") == 0 && strcmp(MC_VERSION_FULL, "0.9 G4") == 0);
+    CHECK(strcmp(MC_VARIANT_NAME, "G4") == 0 && strcmp(MC_VERSION_FULL, "0.9.1 G4") == 0);
 #endif
     /* CPU case table (variant_g3, cpu_g3, altivec) */
     CHECK(mcv_note(1, 0, 1) == MCV_NOTE_G3_ON_G4);       /* G3 build on a G4 */
@@ -77,13 +77,13 @@ static void Variant(void)
     CHECK(mcv_note(1, 0, 0) == MCV_NOTE_NONE);
     CHECK(mcv_note(0, 1, 1) == MCV_NOTE_NONE);           /* odd: cput G3 + altivec bit */
     mcv_banner(1, 0, 1, t, (long)sizeof t);
-    CHECK(strcmp(t, "0.9 G3 (G3 build on a G4)") == 0);
+    CHECK(strcmp(t, "0.9.1 G3 (G3 build on a G4)") == 0);
     mcv_banner(1, 1, 0, t, (long)sizeof t);
-    CHECK(strcmp(t, "0.9 G3") == 0);
+    CHECK(strcmp(t, "0.9.1 G3") == 0);
     mcv_banner(0, 0, 1, t, (long)sizeof t);
-    CHECK(strcmp(t, "0.9 G4") == 0);
+    CHECK(strcmp(t, "0.9.1 G4") == 0);
     mcv_banner(0, 1, 0, t, (long)sizeof t);
-    CHECK(strcmp(t, "0.9 G4") == 0);
+    CHECK(strcmp(t, "0.9.1 G4") == 0);
     mcv_banner(1, 0, 1, t, 8);
     CHECK(strlen(t) == 7);
     CHECK(mcv_altivec_from_ppcf(0x10UL) == 1 && mcv_altivec_from_ppcf(0xFFFFFFEFUL) == 0

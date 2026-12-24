@@ -42,9 +42,14 @@
 #include <DateTimeUtils.h>
 #include "mc_fetch.h"
 #include "mc_provider.h"                    /* (0.7a) */
+#include "mc_frag.h"                        /* (0.9.1) */
 
 #define MCF_MAX_MOOV  (8UL * 1024UL * 1024UL)
 #define MCF_SKIP      (512UL * 1024UL)
+/* (0.9.1) googlevideo slows a request without a Range (or a very long one)
+   to a crawl: 47 KB/s against 5 MB/s, measured 24 Dec 2026 */
+#define MCF_PIECE     (4UL * 1024UL * 1024UL)
+#define MCF_PIECE_TRIES 4         /* attempts in a row without a new byte */
 
 unsigned short mcf_test_http_port = 0, mcf_test_https_port = 0;
 
@@ -1146,6 +1151,376 @@ int mcf_download(McfEnv *e, const McfJob *j, FSSpec *out, int *reused)
 }
 
 /* ==================================================================
+   (0.9.1) a film that comes as two fragmented files (McProvider.split)
+
+   The new file:  'mdat' [ picture file, untouched ][ sound file, untouched ]
+                  'moov' (made by mc_frag.c from the fragments, then the
+                          usual QuickTime rewrite)
+   Each file is fetched in 4 MB pieces, in order; mc_frag.c reads the
+   tables from the bytes on their way to the disk.
+   ================================================================== */
+
+typedef struct SplitDl
+{
+    McFrag        fr[2];
+    int           cur;
+    unsigned long from, to;       /* the piece asked for, inclusive      */
+    int           started, badrange;
+} SplitDl;
+
+static int SplitBody(void *ref, const unsigned char *d, unsigned long n)
+{
+    McfReq       *q = (McfReq *)ref;
+    McfEnv       *e = q->e;
+    SplitDl      *s = (SplitDl *)q->iref;
+    McFrag       *f = &s->fr[s->cur];
+    unsigned long now, room;
+
+    if (!s->started)
+    {
+        const char   *c = e->res.content_range;
+        unsigned long at = 0;
+        s->started = 1;
+        if (e->res.http_status == 206)
+        {
+            while (*c && (*c < '0' || *c > '9')) c++;
+            while (*c >= '0' && *c <= '9') at = at * 10UL + (unsigned long)(*c++ - '0');
+        }
+        if (at != s->from || (e->res.http_status != 206 && e->res.http_status != 200))
+        {
+            s->badrange = 1;
+            return 1;
+        }
+    }
+    room = s->to + 1UL - f->pos;
+    if (n > room) n = room;       /* a 200 answer is the whole file       */
+    if (n == 0) return 1;
+    if (CopyOut(q, d, n) != 0) return 1;
+    if (mc_frag_feed(f, d, n) != 0) return 1;
+    q->done += n;
+    e->dl_bytes = q->done;
+    now = TickCount();
+    if (now - q->last_tick >= 30 || q->done == q->total)
+    {
+        char line[120];
+        int  pct = (int)((q->done / 1024UL) * 100UL / (q->total / 1024UL + 1UL));
+        q->last_tick = now;
+        sprintf(line, "Downloading: %lu of %lu KB (%d%%). Cmd-period stops.",
+                q->done / 1024UL, q->total / 1024UL, pct);
+        if (e->status != NULL) e->status(e->ref, line);
+        if (e->progress != NULL)
+            e->progress(e->ref, q->done, q->total, now - q->first_tick);
+        if (pct / 10 > q->last_pct / 10)
+        {
+            L(e, "  ... %lu of %lu KB (%d%%)\n", q->done / 1024UL, q->total / 1024UL, pct);
+            q->last_pct = pct;
+        }
+    }
+    return 0;
+}
+
+/* an earlier download of the same two halves: 'mdat' of exactly their
+   size, then one 'moov' that ends the file */
+static int SplitReuseOK(const FSSpec *s, unsigned long mdat)
+{
+    short ref;
+    long  eof, cnt = 8;
+    unsigned char hb[8];
+    int   ok = 0;
+    if (FSpOpenDF(s, fsRdPerm, &ref) != noErr) return 0;
+    if (GetEOF(ref, &eof) == noErr && (unsigned long)eof > mdat + 8UL
+        && FSRead(ref, &cnt, hb) == noErr && cnt == 8
+        && R32(hb) == mdat && IsT(hb + 4, "mdat")
+        && SetFPos(ref, fsFromStart, (long)mdat) == noErr)
+    {
+        cnt = 8;
+        ok = FSRead(ref, &cnt, hb) == noErr && cnt == 8 && IsT(hb + 4, "moov")
+             && R32(hb) == (unsigned long)eof - mdat;
+    }
+    FSClose(ref);
+    return ok;
+}
+
+/* wait about a second between attempts. 1 = the user stopped it */
+static int SplitPause(McfEnv *e)
+{
+    unsigned long t0 = TickCount();
+    while (TickCount() - t0 < 60UL)
+        if (e->idle != NULL && e->idle(e->ref, 1) != 0) return 1;
+    return 0;
+}
+
+static int MediaUrls(McfEnv *e, const char *id, McMeta *m, const McCand *c,
+                     char urls[][MC_URLMAX]);
+static const McProvider *MetaProv(const McMeta *m);
+static int IsCertErr(const McfEnv *e);
+
+static int SplitDownload(McfEnv *e, const char *id, McMeta *m, const McCand *c,
+                         char urls[][MC_URLMAX], McSplit *sp,
+                         const char *mname, FSSpec *out, int *reused)
+{
+    short   vref, fref = 0;
+    long    dir, cnt, moovLen = 0, tailLen = 0;
+    char    base[32], fname[64], tname[64];
+    Str255  pn, fpn;
+    FSSpec  fs, ts;
+    OSErr   err;
+    int     i, rc, res, tries, renewed = 0;
+    unsigned long mdat, freekb, need, t0, ticks;
+    unsigned char hb[8], *moov, *tail;
+    const char *why;
+    McfReq  q;
+    HC_Request rq;
+    SplitDl *s;
+    void  *(*big)(long n);
+
+    *reused = 0;
+    if (sp->vsize == 0 || sp->vsize > 0x7FF00000UL || sp->asize > 0x7FF00000UL - sp->vsize)
+    {
+        Copy(e->message, "This film is larger than 2 GB.", sizeof e->message);
+        return MCF_ERR_FORMAT;
+    }
+    mdat = 8UL + sp->vsize + sp->asize;
+    rc = mcf_downloads_dir(e, &vref, &dir);
+    if (rc != MCF_OK) return rc;
+    BaseName(mname, base);
+    for (i = 1; i <= 9; i++)
+    {
+        if (i == 1) sprintf(fname, "%s.mov", base);
+        else sprintf(fname, "%s %d.mov", base, i);
+        PStr(fname, fpn);
+        err = FSMakeFSSpec(vref, dir, fpn, &fs);
+        if (err == fnfErr) break;
+        if (err != noErr)
+        {
+            sprintf(e->message, "Bad file name \"%s\" (error %d).", fname, (int)err);
+            return MCF_ERR_FILE;
+        }
+        if (SplitReuseOK(&fs, mdat))
+        {
+            L(e, "Already downloaded: \"%s\" in \"%s\". Not fetching it "
+              "again.\n", fname, MCF_DL_FOLDER);
+            *out = fs;
+            *reused = 1;
+            return MCF_OK;
+        }
+        L(e, "  \"%s\" exists but is not this film; using another name.\n", fname);
+    }
+    if (i > 9)
+    {
+        sprintf(e->message, "Too many files called %s in \"%s\".", base, MCF_DL_FOLDER);
+        return MCF_ERR_FILE;
+    }
+    if (i == 1) sprintf(tname, "%s.part", base);
+    else sprintf(tname, "%s %d.part", base, i);
+    freekb = FreeKB(vref);
+    /* + 1%: the tables */
+    need = mdat / 1024UL + mdat / 102400UL + 64UL + (e->spare_kb ? e->spare_kb : MCF_SPARE_KB);
+    if (freekb < need)
+    {
+        sprintf(e->message, "Not enough disk space: this film needs %lu MB (plus "
+                "5 MB spare) and only %lu MB are free.",
+                (mdat / 1024UL + 1023UL) / 1024UL, freekb / 1024UL);
+        return MCF_ERR_DISK;
+    }
+    s = (SplitDl *)e->alloc((long)sizeof *s);
+    if (s == NULL)
+    {
+        Copy(e->message, "Not enough memory for this film.", sizeof e->message);
+        return MCF_ERR_NOMEM;
+    }
+    memset(s, 0, sizeof *s);
+
+    PStr(tname, pn);
+    err = FSMakeFSSpec(vref, dir, pn, &ts);
+    if (err == noErr)
+    {
+        (void)FSpDelete(&ts);
+        L(e, "  Removed a stale partial file \"%s\".\n", tname);
+        err = FSMakeFSSpec(vref, dir, pn, &ts);
+    }
+    if (err == fnfErr || err == noErr)
+    {
+        err = FSpCreate(&ts, 'TVOD', 'MooV', smSystemScript);
+        if (err == noErr)
+        {
+            err = FSpOpenDF(&ts, fsRdWrPerm, &fref);
+            if (err != noErr) (void)FSpDelete(&ts);
+        }
+    }
+    if (err != noErr)
+    {
+        e->release(s);
+        sprintf(e->message, "Cannot create \"%s\" (error %d).", tname, (int)err);
+        return MCF_ERR_FILE;
+    }
+
+    big = e->alloc_big != NULL ? e->alloc_big : e->alloc;
+    mc_frag_init(&s->fr[0], big, e->release, 8UL, sp->vsize);
+    mc_frag_init(&s->fr[1], big, e->release, 8UL + sp->vsize, sp->asize);
+    memset(&q, 0, sizeof q);
+    q.e = e;
+    q.iref = s;
+    q.fref = fref;
+    q.total = sp->vsize + sp->asize;
+    t0 = TickCount();
+    q.first_tick = q.last_tick = t0;
+    hb[0] = (unsigned char)((mdat >> 24) & 0xFF);
+    hb[1] = (unsigned char)((mdat >> 16) & 0xFF);
+    hb[2] = (unsigned char)((mdat >> 8) & 0xFF);
+    hb[3] = (unsigned char)(mdat & 0xFF);
+    memcpy(hb + 4, "mdat", 4);
+    rc = MCF_OK;
+    if (CopyOut(&q, hb, 8UL) != 0) rc = MCF_ERR_FILE;
+
+    L(e, "Downloading picture (%lu KB) and sound (%lu KB) into \"%s\" as \"%s\".\n",
+      sp->vsize / 1024UL, sp->asize / 1024UL, MCF_DL_FOLDER, fname);
+    tries = 0;
+    for (s->cur = 0; rc == MCF_OK && s->cur < 2; s->cur++)
+    {
+        McFrag *f = &s->fr[s->cur];
+        while (rc == MCF_OK && f->pos < f->size)
+        {
+            unsigned long at = f->pos;
+            s->from = at;
+            s->to = f->size - at > MCF_PIECE ? at + MCF_PIECE - 1UL : f->size - 1UL;
+            s->started = s->badrange = 0;
+            q.cancelled = 0;
+            SetupReq(e, &rq, &q, s->cur == 0 ? urls[0] : sp->aurl, SplitBody);
+            if (mcf_media_ua != NULL) rq.user_agent = mcf_media_ua;
+            rq.use_range = 1;
+            rq.range_start = s->from;
+            rq.range_end = s->to;
+            res = HC_Get(&rq, &e->res);
+            if (q.werr != noErr) rc = MCF_ERR_FILE;
+            else if (f->err != 0)
+            {
+                rc = f->err == MCFG_ERR_NOMEM ? MCF_ERR_NOMEM : MCF_ERR_FORMAT;
+                Copy(e->message, f->msg, sizeof e->message);
+            }
+            else if (q.cancelled) rc = MCF_ERR_CANCEL;
+            else if (s->badrange)
+            {
+                rc = MCF_ERR_FORMAT;
+                Copy(e->message, "The server sent a different part of the file than "
+                     "the one asked for.", sizeof e->message);
+            }
+            else if (f->pos > s->to) tries = 0;            /* piece complete */
+            else if (e->res.http_status == 403 && !renewed)
+            {   /* the links ran out: ask the site for fresh ones, once */
+                LogResult(e, res);
+                L(e, "  the media URL was refused (403): asking %s again.\n",
+                  MetaProv(m)->name);
+                renewed = 1;
+                mcp_mark_stale();
+                i = MediaUrls(e, id, m, c, urls);
+                if (i == -2) rc = MCF_ERR_CANCEL;
+                else
+                {
+                    unsigned long ov = sp->vsize, oa = sp->asize;
+                    if (i < 0 || MetaProv(m)->split(m, c, sp) != 1
+                        || sp->vsize != ov || sp->asize != oa)
+                    {
+                        rc = MCF_ERR_CHANGED;
+                        Copy(e->message, i < 0 ? mcp_refusal() : "The site now offers "
+                             "a different file. Try again.", sizeof e->message);
+                    }
+                }
+            }
+            else
+            {
+                LogResult(e, res);
+                if (f->pos > at) tries = 0;
+                if (IsCertErr(e) || ++tries >= MCF_PIECE_TRIES) rc = MCF_ERR_NET;
+                else
+                {
+                    L(e, "  going on from byte %lu (attempt %d)\n", f->pos, tries + 1);
+                    if (SplitPause(e)) rc = MCF_ERR_CANCEL;
+                }
+            }
+        }
+        if (rc == MCF_OK && f->size != 0 && mc_frag_finish(f) != 0)
+        {
+            rc = MCF_ERR_FORMAT;
+            Copy(e->message, f->msg, sizeof e->message);
+        }
+    }
+    ticks = TickCount() - t0;
+    if (rc == MCF_ERR_FILE)
+        sprintf(e->message, "Could not write the download (error %d; disk full?).",
+                (int)q.werr);
+    tail = NULL;
+    if (rc == MCF_OK)
+    {
+        moov = mc_frag_moov(&s->fr[0], sp->asize != 0 ? &s->fr[1] : NULL, &moovLen, &why);
+        L(e, "  %lu pictures, %lu sound packets.\n", s->fr[0].nsamples, s->fr[1].nsamples);
+        mc_frag_free(&s->fr[0]);              /* room for the rewrite */
+        mc_frag_free(&s->fr[1]);
+        if (moov == NULL)
+        {
+            rc = MCF_ERR_FORMAT;
+            Copy(e->message, why, sizeof e->message);
+        }
+        else
+        {
+            tail = e->rebuild(moov, moovLen, NULL, &tailLen);
+            e->release(moov);
+            if (tail == NULL)
+            {
+                rc = MCF_ERR_FORMAT;
+                Copy(e->message, "Could not build the local movie header.", sizeof e->message);
+            }
+            else if (mc_reorder_failed)
+            {   /* it would show the pictures in the wrong order */
+                rc = MCF_ERR_NOMEM;
+                Copy(e->message, "Not enough memory to finish this film.", sizeof e->message);
+            }
+        }
+    }
+    if (rc == MCF_OK)
+    {
+        cnt = tailLen;
+        err = FSWrite(fref, &cnt, tail);
+        if (err != noErr || cnt != tailLen)
+        {
+            rc = MCF_ERR_FILE;
+            sprintf(e->message, "Could not write the movie header (error %d; disk "
+                    "full?).", (int)err);
+        }
+    }
+    if (tail != NULL) e->release(tail);
+    mc_frag_free(&s->fr[0]);
+    mc_frag_free(&s->fr[1]);
+    e->release(s);
+    FSClose(fref);
+    if (rc == MCF_OK)
+    {
+        (void)FlushVol(NULL, vref);
+        err = FSpRename(&ts, fpn);
+        if (err == noErr) err = FSMakeFSSpec(vref, dir, fpn, out);
+        if (err != noErr)
+        {
+            rc = MCF_ERR_FILE;
+            sprintf(e->message, "Could not rename the download (error %d).", (int)err);
+        }
+    }
+    if (rc != MCF_OK)
+    {
+        (void)FSpDelete(&ts);
+        L(e, "  Partial file removed.\n");
+        if (rc != MCF_ERR_NET && rc != MCF_ERR_CANCEL) L(e, "  %s\n", e->message);
+        return rc;
+    }
+    e->dl_bytes = q.done;
+    e->dl_ticks = ticks;
+    L(e, "Downloaded %lu KB in %lu.%lu s (%lu KB/s). Saved as \"%s\" "
+      "(%lu KB, self-contained).\n", q.done / 1024UL, ticks / 60UL,
+      (ticks % 60UL) / 6UL, ticks ? (q.done / 1024UL) * 60UL / ticks : 0UL, fname,
+      (mdat + (unsigned long)tailLen) / 1024UL);
+    return MCF_OK;
+}
+
+/* ==================================================================
    Messages
    ================================================================== */
 
@@ -1304,7 +1679,8 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
 {
     char           why[200], name[64];
     char           dl[MC_URLMAX + 16];
-    int            r, ui, nurl, retried403 = 0;
+    int            r, ui, nurl, retried403 = 0, split;
+    static McSplit sp;                                /* (0.9.1) 2 KB: not on the stack */
     unsigned char *moov, *out;
     long           moovLen, outLen;
     unsigned long  big;
@@ -1327,6 +1703,9 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
     if (nurl == -2) return Fail(e, "Stopped.");
     if (nurl < 0 && (MetaProv(m)->flags & MCP_F_EXPIRING) != 0)
         return Fail(e, mcp_refusal());          /* (0.7c) re-request failed */
+    split = 0;                                        /* (0.9.1) */
+    if (nurl > 0 && MetaProv(m)->split != NULL)
+        split = MetaProv(m)->split(m, c, &sp) == 1;
     for (ui = 0; ui < nurl; ui++)
     {
         r = mcf_fetch_moov(e, urls[ui], &moov, &moovLen, &probe);
@@ -1344,6 +1723,8 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
             nurl = MediaUrls(e, id, m, c, urls);
             if (nurl == -2) return Fail(e, "Stopped.");
             if (nurl < 0) return Fail(e, mcp_refusal());
+            if (split && MetaProv(m)->split(m, c, &sp) != 1)
+                return Fail(e, "The site now offers a different file. Try again.");
             ui = -1;
             continue;
         }
@@ -1353,8 +1734,14 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
         if (r != MCF_OK) continue;
 
         /* can our decoder play it? (unchanged rule) */
-        r = mc_avc_verdict(&info, mc_avc_profile(moov, moovLen, &info),
-                           why, sizeof why);
+        r = mc_avc_profile(moov, moovLen, &info);
+        if (split)
+        {   /* (0.9.1) a fragmented file's header has empty tables: the
+               frame rate comes from the site, B-frames are assumed */
+            info.fps100 = sp.fps100;
+            info.bframes = 1;
+        }
+        r = mc_avc_verdict(&info, r, why, sizeof why);
         L(e, "  %s\n", why);
         if (r < 0)
         {
@@ -1371,7 +1758,8 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
             return 2;
         }
 
-        e->mode = mcf_decide(e->force_download, &probe,
+        e->mode = split ? MCF_MODE_DOWNLOAD                   /* (0.9.1) */
+                : mcf_decide(e->force_download, &probe,
                              e->proxy_url != NULL);
         if (e->mode == MCF_MODE_PROXY)
         {
@@ -1439,7 +1827,10 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
             return 0;
         }
 
-        if (e->force_download)
+        if (split)
+            L(e, "This film comes as separate picture and sound: downloading "
+              "both, then joining them.\n");
+        else if (e->force_download)
             L(e, "\"Download first\" is on: fetching the whole film over "
               "https, then playing it from the disk.\n");
         else
@@ -1469,6 +1860,20 @@ static int TryCand(McfEnv *e, const char *id, McMeta *m, const McCand *c,
             return Fail(e, why);
         }
 
+        if (split)
+        {
+            e->release(moov);
+            e->movie_name(NameSrc(m, c, urls[ui]), name);
+            r = SplitDownload(e, id, m, c, urls, &sp, name, &spec, &e->reused);
+            if (r == MCF_OK)
+            {
+                if (e->open_local(e->ref, &spec) != 0)
+                    return Fail(e, "Could not open the downloaded movie.");
+                return 0;
+            }
+            mcf_explain(e, r);
+            return Fail(e, e->message);
+        }
         out = e->rebuild(moov, moovLen, NULL, &outLen);
         if (out == NULL)
         {
@@ -1533,7 +1938,9 @@ static void Status(McfEnv *e, const char *line)
 /* metadata of a hit -> m. 0 ok, -1 Fail()ed */
 static int OpenMeta(McfEnv *e, const McHit *hit, McMeta *m)
 {
-    int r, tries = 0;
+    int  r, tries = 0;
+    long firstRetry;
+    char first[160];
     L(e, "\nItem: %.96s (%.104s)\n", hit->title, hit->identifier);
     for (;;)
     {   /* (M70-F4) a refusal that may be temporary (YouTube SABR-only /
@@ -1543,6 +1950,24 @@ static int OpenMeta(McfEnv *e, const McHit *hit, McMeta *m)
         unsigned long t0;
         char line[96];
         r = mcf_meta(e, hit->identifier, m);
+        if (r == MCP_ITEM_REFUSED && mcp_refusal_again())
+        {   /* (0.9.1) the provider has a second way to ask: at once */
+            L(e, "%s\n", mcp_refusal());
+            L(e, "Asking %.20s another way.\n", mcp_current()->name);
+            strcpy(first, mcp_refusal());
+            firstRetry = mcp_refusal_retry();
+            r = mcf_meta(e, hit->identifier, m);
+            if (r != 0 && r != -11 && (r != MCP_ITEM_REFUSED || mcp_refusal_retry() <= 0)
+                && firstRetry > 0)
+            {   /* the second way is closed: as if it had not been tried */
+                L(e, "The other way failed too: %s\n", r == MCP_ITEM_REFUSED
+                  ? mcp_refusal() : e->message);
+                mcp_set_refusal(first);
+                mcp_set_refusal_retry(firstRetry);
+                e->message[0] = 0;
+                r = MCP_ITEM_REFUSED;
+            }
+        }
         if (r != MCP_ITEM_REFUSED || tries >= 2 || mcp_refusal_retry() <= 0) break;
         secs = mcp_refusal_retry() * (tries == 0 ? 1L : 2L);
         sprintf(line, "%.20s said no; retrying in %ld s...", mcp_current()->name, secs);
@@ -1673,6 +2098,7 @@ int mcf_play_file(McfEnv *e, const char *id, McMeta *m, int fi,
             e->g3note[0] = 0;
             refusal[0] = 0;
             e->message[0] = 0;
+            mc_file_cand(f, &c);    /* (0.9.1) its link may have been renewed */
             r = TryCand(e, id, m, &c, urls, refusal, &sawHttps, &checked,
                         0);
         }
